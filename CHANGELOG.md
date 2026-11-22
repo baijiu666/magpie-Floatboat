@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 0.1.10 — 2026-11-23
+
+- **多目录 / 多份拷贝导入**：本机导入不再只看一个目录。
+  - `candidateDataDirs()`：按「插件选项 `importDirs` → `FLOATBOAT_IMPORT_DIRS`（Windows 用 `;` 分隔）→ 平台默认目录」汇总，
+    只保留看起来像客户端数据目录的（`.floatboat/app.db` 或 `Local State`）。
+  - 每个目录独立读取，某个失败不影响其它；结果按 `access` 去重（`dedupeAccounts()`）。
+  - 「从本机导入」方法与 `auth.import` 都走多目录。
+- 新增 `scripts/export-accounts.mjs`：把本机/多份拷贝里的账号导出成账号文件（默认写 `accounts.jsonl`，
+  不打印 token），再配合 0.1.9 的批量导入一次入库。
+- 单测 +3（含 Windows 分号分隔、去重、目录过滤），合计 65 项。
+
 ## 0.1.9 — 2026-11-23
 
 - **批量导入账号**：宿主的「导入账号」现在会解析文件内容，一个文件一次导入多个账号，不再一个个登录。

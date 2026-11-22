@@ -68,6 +68,8 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
     ? Math.max(30_000, Number(options.signInTimeoutMs))
     : 5 * 60_000
   const maxConcurrency = Number.isFinite(options?.maxConcurrency) ? Number(options.maxConcurrency) : 4
+  // 额外扫描的客户端数据目录（多台机器 / 多份数据拷贝），配合 FLOATBOAT_IMPORT_DIRS 使用
+  const importDirs = Array.isArray(options?.importDirs) ? options.importDirs : []
 
   return {
     // ═══ ① 声明 provider 与静态模型表 ══════════════════════════════
@@ -176,7 +178,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           labels: { en: "Import from this computer" },
           async authorize() {
             try {
-              return await loginFromImported(await importFromClient())
+              return await loginFromImported(await importFromClient({ dirs: importDirs }))
             } catch (e) {
               return { type: "failed", error: errorText(e) }
             }
@@ -198,7 +200,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         // 文件里没有凭据：沿用旧行为，读本机客户端（多账号一次读全）
         if (entries.length === 0) {
           try {
-            const accounts = await importAllFromClient()
+            const accounts = await importAllFromClient({ dirs: importDirs })
             const results = []
             for (const cred of accounts) {
               if (signal?.aborted) break

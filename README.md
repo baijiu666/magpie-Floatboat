@@ -45,6 +45,23 @@ aoe://auth/callback?code=xxxx&state=yyyy
 
 > 如果选的文件里解析不出凭据，插件会退回「读本机 Floatboat 客户端」的旧行为（客户端里登录过几个账号就导入几个）。
 
+### 多台机器 / 多份客户端数据
+
+本机导入支持扫描多个目录（默认只扫当前平台的 userData 目录）：
+
+- 环境变量 `FLOATBOAT_IMPORT_DIRS`：Windows 用 `;` 分隔，macOS/Linux 用 `:`，例如
+  `D:\backup\Floatboat;E:\old\floatboat`；
+- 或插件选项 `importDirs: ["D:\\backup\\Floatboat"]`。
+
+想一次性导出成账号文件再导入：
+
+```bash
+node scripts/export-accounts.mjs --out accounts.jsonl --dir "D:\\backup\\Floatboat"
+# 然后 magpie「导入账号」选 accounts.jsonl
+```
+
+导出脚本默认写文件、不往终端打印 token；加 `--stdout` 才输出（注意场合）。
+
 ## 自检
 
 ```bash

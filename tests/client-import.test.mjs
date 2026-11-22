@@ -3,8 +3,11 @@ import assert from "node:assert/strict"
 import { createCipheriv, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import {
+  candidateDataDirs,
+  dedupeAccounts,
   decryptDbKey,
   decryptV2,
+  extraClientDirs,
   extractAccounts,
   findCredentialKey,
   userDataDirs,
@@ -126,4 +129,37 @@ test("多个 user_auth 行导出多个账号", () => {
   assert.equal(accounts.length, 2)
   assert.equal(accounts[0].apiKey, "sk-one")
   assert.equal(accounts[1].apiKey, "sk-two")
+})
+
+// ── 多目录导入 ───────────────────────────────────────────────────────
+
+test("extraClientDirs：插件选项 + 环境变量（Windows 用分号）", () => {
+  assert.deepEqual(extraClientDirs({ env: {}, dirs: ["D:\\a"] }), ["D:\\a"])
+  const win = extraClientDirs({ env: { FLOATBOAT_IMPORT_DIRS: "D:\\a;E:\\b" }, dirs: [] })
+  // 分隔符按运行平台；Windows 上应为两段
+  if (process.platform === "win32") assert.deepEqual(win, ["D:\\a", "E:\\b"])
+})
+
+test("dedupeAccounts：同 access 只留一条，缺 key 的丢弃", () => {
+  const out = dedupeAccounts([
+    { access: "a", apiKey: "sk-1" },
+    { access: "a", apiKey: "sk-2" },
+    { access: "", apiKey: "sk-3" },
+    { access: "", apiKey: "" },
+  ])
+  assert.deepEqual(out, [
+    { access: "a", apiKey: "sk-1" },
+    { access: "", apiKey: "sk-3" },
+  ])
+})
+
+test("candidateDataDirs：只保留像客户端数据目录的路径，并去重", () => {
+  const dirs = candidateDataDirs({
+    platform: "win32",
+    home: "C:\\Users\\x",
+    env: { APPDATA: "C:\\Users\\x\\AppData\\Roaming" },
+    dirs: ["D:\\backup\\Floatboat"],
+    exists: (p) => p === join("D:\\backup\\Floatboat", ".floatboat", "app.db"),
+  })
+  assert.deepEqual(dirs, ["D:\\backup\\Floatboat"])
 })

@@ -43,6 +43,54 @@ export function userDataDirs({ platform = process.platform, home = homedir(), en
   return APP_NAMES.map((name) => join(root, name))
 }
 
+/** 环境变量 / 插件选项里追加的客户端数据目录（多台机器、多份数据拷贝） */
+export function extraClientDirs({ env = process.env, dirs = [] } = {}) {
+  const out = []
+  const push = (value) => {
+    const text = String(value ?? "").trim()
+    if (text) out.push(text)
+  }
+  for (const dir of Array.isArray(dirs) ? dirs : []) push(dir)
+  const raw = String(env.FLOATBOAT_IMPORT_DIRS ?? "").trim()
+  if (raw) {
+    // Windows 用 ';'（盘符里的 ':' 不能当分隔符），其它平台用 ':'
+    for (const part of raw.split(process.platform === "win32" ? ";" : ":")) push(part)
+  }
+  return out
+}
+
+/** 多份数据合并后按 access / apiKey 去重，保持顺序 */
+export function dedupeAccounts(accounts) {
+  const seen = new Set()
+  const out = []
+  for (const account of accounts ?? []) {
+    const key = String(account?.access || account?.apiKey || "")
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(account)
+  }
+  return out
+}
+
+/**
+ * 待扫描的数据目录（按顺序）：显式 dirs → FLOATBOAT_IMPORT_DIRS → 平台默认目录。
+ * 只保留「看起来像客户端数据目录」的：有 .floatboat/app.db 或 Local State。
+ */
+export function candidateDataDirs({ platform = process.platform, home, env, dirs = [], exists = existsSync } = {}) {
+  const list = []
+  const push = (dir) => {
+    const text = String(dir ?? "").trim()
+    if (!text) return
+    const key = platform === "win32" ? text.toLowerCase() : text
+    if (!list.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) list.push(text)
+  }
+
+  for (const dir of [...(Array.isArray(dirs) ? dirs : []), ...extraClientDirs({ env, dirs: [] })]) push(dir)
+  for (const dir of userDataDirs({ platform, home, env })) push(dir)
+
+  return list.filter((dir) => exists(join(dir, ".floatboat", "app.db")) || exists(join(dir, "Local State")))
+}
+
 function findDataDir(options = {}) {
   const dirs = userDataDirs(options)
   for (const dir of dirs) {
@@ -461,12 +509,12 @@ function openDatabase(sqlite, module, dbBytes, walBytes, dbKey) {
  * @param {{platform?:string, home?:string, env?:NodeJS.ProcessEnv}} [options]
  * @returns {Promise<{access:string, refresh:string, apiKey:string}>}
  */
-async function readClientAccounts(options = {}) {
+/**
+ * 从单个数据目录读取全部账号。
+ * @param {string} dataDir Electron userData 目录（其下有 .floatboat/app.db）
+ */
+async function readAccountsFromDir(dataDir, options = {}) {
   const platform = String(options.platform ?? process.platform)
-  const dataDir = findDataDir({ ...options, platform })
-  if (!dataDir) {
-    throw clientImportError("没有找到 Floatboat 桌面端的数据目录。请先安装并登录一次客户端，或使用浏览器登录。")
-  }
 
   const appDir = join(dataDir, ".floatboat")
   const dbFile = join(appDir, "app.db")
@@ -519,6 +567,40 @@ async function readClientAccounts(options = {}) {
       } catch {}
     }
   }
+}
+
+/**
+ * 从本机 Floatboat 客户端导入（可多目录）。
+ *
+ * 目录来源：options.dirs（插件选项）→ FLOATBOAT_IMPORT_DIRS（环境变量）→ 平台默认目录。
+ * 多个目录里的账号会合并、按 access 去重；某个目录失败不影响其它目录。
+ *
+ * @param {{platform?:string, home?:string, env?:NodeJS.ProcessEnv, dirs?:string[]}} [options]
+ * @returns {Promise<Array<{access:string, refresh:string, apiKey:string}>>}
+ */
+async function readClientAccounts(options = {}) {
+  const platform = String(options.platform ?? process.platform)
+  const dirs = candidateDataDirs({ ...options, platform })
+
+  if (!dirs.length) {
+    throw clientImportError("没有找到 Floatboat 桌面端的数据目录。请先安装并登录一次客户端，或使用浏览器登录。")
+  }
+
+  const accounts = []
+  const errors = []
+  for (const dir of dirs) {
+    try {
+      accounts.push(...(await readAccountsFromDir(dir, { ...options, platform })))
+    } catch (e) {
+      errors.push(e)
+    }
+  }
+
+  const merged = dedupeAccounts(accounts)
+  if (merged.length) return merged
+
+  const first = errors.find((e) => e?.name === "ClientImportError") ?? errors[0]
+  throw first ?? clientImportError("没有读到 Floatboat 账号。请打开客户端登录一次，或使用浏览器登录。")
 }
 
 /** 从本机导入第一个账号（登录方法用） */
