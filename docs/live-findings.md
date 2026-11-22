@@ -77,6 +77,9 @@ Chromium Local State.os_crypt.encrypted_key
 1. **content 末尾被注入提示**：每次响应都带
    `### 💡 Tip: Your current client version will soon stop receiving maintenance...`。
    这是上游针对非官方客户端注入的文本，插件不剥离（保持响应真实），在此说明。
+   2026-11-23 复查 `release.aoe.chat/latest.yml` / `latest-mac.yml`：最新稳定版仍是 **0.6.7**
+   （releaseDate 2026-11-19），插件 UA 也已经是 0.6.7。所以这条提示不是客户端版本落后，
+   升级版本不会去掉它。
 2. **access_token 只有 15 分钟**（refresh 返回 `expires_in=900`）。
    magpie 靠 `auth.refresh` 自动续期；对话本身只用 sk- key，token 过期不影响已发的对话。
 
