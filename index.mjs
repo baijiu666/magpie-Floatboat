@@ -18,7 +18,7 @@
 // 钩子清单（6 个实现 + 1 个故意不实现）
 // ═══════════════════════════════════════════════════════════════════════
 //   ① config         声明 provider 与静态模型表
-//   ② auth.methods   浏览器登录 / 粘贴回调 / 粘贴 token
+//   ② auth.methods   浏览器登录
 //   ③ auth.refresh   refresh_token 续期
 //   ④ auth.loader    请求接管（转发到网关）
 //   ⑤ auth.usage     积分余额
@@ -35,16 +35,21 @@ import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
-import { accountLabelOf, buildSignInUrl, loginWithCode, newState, tokenOf } from "./src/auth.mjs"
-import { chromiumDeepLinkLogin, findBrowser, parseCallback } from "./src/browser-login.mjs"
-import { errorResponse } from "./src/http.mjs"
+import { importAllFromClient, importFromClient } from "./src/client-import.mjs"
+import { accountLabelOf, buildSignInUrl, completeLogin, expiresAt, jwtExpiresIn, loginWithCode, newState, tokenOf, uidOf } from "./src/auth.mjs"
+import { chromiumDeepLinkLogin, findBrowser } from "./src/browser-login.mjs"
+import { errorResponse, errorText } from "./src/http.mjs"
 
-/** uid 兜底（没有账号 id 时用 token 尾巴区分账号） */
-function uidOf(auth) {
-  const uid = String(auth?.uid || "").trim()
-  if (uid) return uid
-  const token = tokenOf(auth)
-  return token ? `tok_${token.slice(-8)}` : "default"
+/** 本机导入的凭据 → magpie 登录结果（登录方法与 auth.import 共用） */
+async function loginFromImported(cred) {
+  const result = await completeLogin(
+    { accessToken: cred.access, refreshToken: cred.refresh, expiresIn: jwtExpiresIn(cred.access) },
+    {},
+  )
+  if (result.type === "success" && cred.apiKey && !result.metadata.newapiKey) {
+    result.metadata.newapiKey = cred.apiKey
+  }
+  return result
 }
 
 /**
@@ -85,19 +90,19 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       provider: PROVIDER,
       icon: ICON,
       maxConcurrency,
-      // access token 大约 1~2 小时，提前 5 分钟续
+      // access token 实测 15 分钟，提前 5 分钟续
       refreshLead: 5 * 60_000,
 
       // ═══ ② 登录方式 ══════════════════════════════════════════════
       methods: [
-        // ── 浏览器登录（推荐）────────────────────────────────────
+        // ── 浏览器登录 ────────────────────────────────────────────
         // 和桌面端完全同一条路：打开 /desktop-sign-in?state=…，
         // 登录后网页回跳 aoe://…?code=&state=，插件从受控浏览器里把 code 截下来。
         {
           type: "oauth",
-          label: "浏览器登录（推荐）",
+          label: "浏览器登录",
           // 宿主支持 labels 多语言（一次最多 16 种，每种 ≤ 300 字）；label 本身仍是兜底
-          labels: { en: "Sign in with a browser (recommended)" },
+          labels: { en: "Sign in with a browser" },
           async authorize() {
             const browser = findBrowser()
             if (!browser) {
@@ -108,7 +113,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                 type: "failed",
                 error:
                   "没有找到 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 等）。" +
-                  "装一个再试，也可以改用「粘贴回调链接 / 授权码」或「粘贴 accessToken」。",
+                  "装一个再试，或改用「从本机导入」。",
               }
             }
 
@@ -145,7 +150,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                   }
                   return await loginWithCode({ code: hit.code, state: hit.state || state })
                 } catch (e) {
-                  return { type: "failed", error: String(e?.message ?? e) }
+                  return { type: "failed", error: errorText(e) }
                 } finally {
                   signal?.removeEventListener?.("abort", onAbort)
                   controller.abort()
@@ -155,48 +160,44 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           },
         },
 
-        // ── 粘贴回调链接 / 授权码 ────────────────────────────────
-        // 受控浏览器被策略挡住、或用户已经在别的浏览器登过：把地址栏那条
-        // aoe://…?code=…&state=… 整条贴进来即可（只贴 code 也行）。
+        // ── 从本机导入 ───────────────────────────────────────────
+        // 读取已登录 Floatboat 客户端的 app.db（SQLCipher），不需要浏览器。
         {
-          type: "oauth",
-          label: "粘贴回调链接 / 授权码",
-          labels: { en: "Paste the callback link / code" },
+          type: "api",
+          keyless: true,
+          label: "从本机导入",
+          labels: { en: "Import from this computer" },
           async authorize() {
-            return {
-              url: "",
-              opened: true,
-              method: "code",
-              instructions:
-                "先在本机浏览器打开 https://floatboat.ai/desktop-sign-in 完成登录；" +
-                "登录结束时地址栏会出现一条 aoe://…?code=…&state=… 的链接，" +
-                "把整条链接贴到下面的输入框（只贴 code 也可以）。",
-              async callback(value) {
-                const parsed = parseCallback(value)
-                if (!parsed?.code) {
-                  return { type: "failed", error: "这段内容里没有 code，请确认贴的是 aoe:// 回调链接" }
-                }
-                try {
-                  return await loginWithCode({ code: parsed.code, state: parsed.state })
-                } catch (e) {
-                  return { type: "failed", error: String(e?.message ?? e) }
-                }
-              },
+            try {
+              return await loginFromImported(await importFromClient())
+            } catch (e) {
+              return { type: "failed", error: errorText(e) }
             }
           },
         },
-
-        // ── 粘贴 accessToken ──────────────────────────────────────
-        // 给「自己抓过包」的人留的后门。access token 会过期且没有续期凭据，
-        // 过期后要重新贴一次 —— 所以只作为兜底，不推荐。
-        {
-          type: "api",
-          label: "Floatboat accessToken（粘贴，兜底）",
-          labels: { en: "Floatboat accessToken (paste, fallback)" },
-          // placeholder 只对 api 类型有效（oauth 类型宿主会丢掉）
-          placeholder: "从客户端 / 抓包里拿到的 access token（JWT 或不透明串）",
-        },
       ],
+
+      // ── 多账号：magpie 的「从文件导入账号」──────────────
+      // 宿主会一次收下多个 success；文件内容不用，直接读本机客户端。
+      import: async (_texts, { signal } = {}) => {
+        try {
+          const accounts = await importAllFromClient()
+          const results = []
+          for (const cred of accounts) {
+            if (signal?.aborted) break
+            try {
+              results.push(await loginFromImported(cred))
+            } catch (e) {
+              results.push({ type: "failed", error: errorText(e) })
+            }
+          }
+          return results.length ? results : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
+        } catch (e) {
+          return [{ type: "failed", error: errorText(e) }]
+        }
+      },
+      importFrom: "任意一个文件（插件会读取本机 Floatboat 客户端）",
+      importFroms: { en: "Any file (the plugin reads the local Floatboat client)" },
 
       // ═══ ③ 续期 ══════════════════════════════════════════════════
       // 契约：refresh(auth, provider)，返回要覆盖到旧账号上的字段
@@ -206,27 +207,22 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
         try {
           const tokens = await refreshTokens({ refreshToken })
-          const user = await fetchUser(tokens.accessToken).catch(() => null)
-
-          let newapiKey = ""
-          try {
-            newapiKey = await ensureNewApiKey(
-              { access: tokens.accessToken, uid: uidOf(auth) },
-              { force: true },
-            )
-          } catch {
-            newapiKey = ""
-          }
-
+          const [user, newapiKey] = await Promise.all([
+            fetchUser(tokens.accessToken).catch(() => null),
+            ensureNewApiKey(
+              { access: tokens.accessToken, uid: uidOf(auth), metadata: auth?.metadata },
+              {},
+            ).catch(() => ""),
+          ])
           const uid = user?.id || uidOf(auth)
 
           // 新手积分：续期时顺带查一次，可领就领（不暴露签到入口）
-          void claimSignupCredits({ accessToken: tokens.accessToken, log: (m) => console.log(m) })
+          void claimSignupCredits({ accessToken: tokens.accessToken, uid, log: (m) => console.log(m) })
 
           return {
             access: tokens.accessToken,
             refresh: tokens.refreshToken,
-            expires: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : 0,
+            expires: expiresAt(tokens.expiresIn),
             accountId: user ? accountLabelOf(user) : auth?.accountId,
             uid,
             metadata: {
@@ -234,8 +230,14 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               ...(newapiKey ? { newapiKey } : {}),
             },
           }
-        } catch {
-          // 续期失败：保持现状，让下一次请求的 401 去触发重新登录
+        } catch (e) {
+          // 凭据被上游拒绝：抛 signIn=expired，让宿主标记账号要重新登录；
+          // 网络/5xx 才保持现状，交给下一次 401。
+          if (e?.status === 400 || e?.status === 401 || e?.status === 403) {
+            const err = new Error(errorText(e))
+            err.signIn = "expired"
+            throw err
+          }
           return undefined
         }
       },
@@ -318,7 +320,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               const status = e?.status || 502
               return errorResponse(
                 status,
-                String(e?.message ?? e),
+                errorText(e),
                 status === 401 ? "authentication_error" : "upstream_error",
                 e?.code || "upstream_error",
                 status === 401 ? { "x-magpie-sign-in": "expired" } : {},
@@ -342,7 +344,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           if (e?.status === 401) {
             return usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" })
           }
-          return usageError(String(e?.message ?? e))
+          return usageError(errorText(e))
         }
       },
     },

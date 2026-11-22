@@ -58,6 +58,18 @@ export function errorResponse(status, message, type, code, headers = {}) {
   return jsonResponse({ error: { message, type, code } }, status, headers)
 }
 
+/** 错误对象 → 给用户看的一句话 */
+export function errorText(error) {
+  return String(error?.message ?? error)
+}
+
+/** 组合超时与调用方 signal */
+export function timeoutSignal(timeoutMs, signal) {
+  const signals = [AbortSignal.timeout(timeoutMs)]
+  if (signal) signals.push(signal)
+  return signals.length > 1 ? AbortSignal.any(signals) : signals[0]
+}
+
 /**
  * @param {string} url
  * @param {object} [o]
@@ -90,14 +102,12 @@ export async function apiFetch(url, o = {}) {
 
   let lastErr
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const signals = [AbortSignal.timeout(timeoutMs)]
-    if (signal) signals.push(signal)
     try {
       const res = await fetch(url, {
         method,
         headers,
         body: json === undefined ? undefined : JSON.stringify(json),
-        signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
+        signal: timeoutSignal(timeoutMs, signal),
       })
 
       const text = await res.text()
@@ -125,9 +135,14 @@ export async function apiFetch(url, o = {}) {
         )
       }
 
-      // 业务层错误：{"code":-1,"message":"no auth"} —— HTTP 200 但其实是失败
+      // 业务层错误：{"code":-1,"message":"no auth"} —— HTTP 200 但其实是失败。
+      // 只有明确是登录问题的才映射 401，其余业务错误用 502，避免 usage 误报「登录过期」。
       if (body && typeof body === "object" && typeof body.code === "number" && body.code !== 0 && body.code !== 200) {
-        throw new ApiError(401, String(body.code), messageOfBody(body, "上游返回业务错误"), body)
+        const message = messageOfBody(body, "上游返回业务错误")
+        const authish = /no auth|unauthorized|not signed|invalid (?:access )?token|token (?:expired|invalid)|登录|未登录|过期/i.test(
+          message,
+        )
+        throw new ApiError(authish ? 401 : 502, String(body.code), message, body)
       }
 
       return body
@@ -140,7 +155,7 @@ export async function apiFetch(url, o = {}) {
         await sleep(300 * (attempt + 1))
         continue
       }
-      throw new ApiError(0, "network_error", `网络错误：${String(e?.message ?? e)}`, null)
+      throw new ApiError(0, "network_error", `网络错误：${errorText(e)}`, null)
     }
   }
   throw lastErr ?? new ApiError(0, "network_error", "网络错误", null)

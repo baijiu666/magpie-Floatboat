@@ -9,7 +9,7 @@
 
 import { randomUUID } from "node:crypto"
 import { SIGN_IN_PATH, WEB_BASE } from "./config.mjs"
-import { exchangeCode, fetchNewApiKey, fetchUser, newDeviceId } from "./desktop-api.mjs"
+import { exchangeCode, fetchNewApiKey, fetchUser, newDeviceId, refreshTokens } from "./desktop-api.mjs"
 import { claimSignupCredits } from "./signup-credits.mjs"
 
 /** 拼登录页地址 */
@@ -22,6 +22,32 @@ export function buildSignInUrl(state) {
 /** 会话里的 access token：api 类型登录只有 key，没有 access */
 export function tokenOf(auth) {
   return String(auth?.access || auth?.key || "").trim()
+}
+
+/** uid 兜底：没有账号 id 时用 token 尾巴区分账号 */
+export function uidOf(auth) {
+  const uid = String(auth?.uid || "").trim()
+  if (uid) return uid
+  const token = tokenOf(auth)
+  return token ? `tok_${token.slice(-8)}` : "default"
+}
+
+/** expires_in 秒 → magpie 的毫秒时间戳；0 = 没有到期时间 */
+export function expiresAt(seconds) {
+  return seconds ? Date.now() + Number(seconds) * 1000 : 0
+}
+
+/** 从 JWT 的 exp 算剩余秒数；不是 JWT 就用兜底值 */
+export function jwtExpiresIn(token, fallback = 15 * 60) {
+  try {
+    const payload = String(token).split(".")[1]
+    if (!payload) return fallback
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
+    const seconds = Number(data?.exp) - Math.floor(Date.now() / 1000)
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  } catch {
+    return fallback
+  }
 }
 
 /** 新的 state（uuid，和桌面端一致） */
@@ -43,31 +69,49 @@ export function accountLabelOf(user) {
  * @param {{accessToken:string, refreshToken:string, expiresIn:number}} tokens
  * @param {{signal?:AbortSignal}} [o]
  */
-async function completeLogin(tokens, { signal } = {}) {
-  const user = await fetchUser(tokens.accessToken, { signal }).catch(() => null)
+export async function completeLogin(tokens, { signal } = {}) {
+  let session = tokens
 
-  let newapiKey = ""
-  try {
-    newapiKey = await fetchNewApiKey(tokens.accessToken, { signal })
-  } catch {
-    // 没有 key 也能登录（账号卡先出现），第一次对话时会再取一次
+  const loadProfile = async (current) => {
+    const [user, key] = await Promise.all([
+      fetchUser(current.accessToken, { signal }).catch(() => null),
+      fetchNewApiKey(current.accessToken, { signal }).catch(() => ""),
+    ])
+    return { user, key }
   }
 
+  let profile = await loadProfile(session)
+  const firstKey = profile.key
+
+  // access token 可能已经过期；有 refresh token 就换一次再补齐
+  if (!profile.user && session.refreshToken) {
+    try {
+      session = await refreshTokens({ refreshToken: session.refreshToken, signal })
+      profile = await loadProfile(session)
+      if (!profile.key) profile.key = firstKey
+    } catch {}
+  }
+
+  const user = profile.user
+  const newapiKey = profile.key
+  const tail = session.accessToken ? session.accessToken.slice(-8) : ""
   // uid 是厂商侧的账号身份（宿主只认 string，见契约 uidOf）
-  const uid = String(user?.id || user?.email || "").trim() || randomUUID()
+  const uid = String(user?.id || user?.email || "").trim() || (tail ? `tok_${tail}` : randomUUID())
+  // user/me 失败时也要给一个可区分的名字，避免两个坏账号被 whoOf 合并
+  const accountId = user ? accountLabelOf(user) : tail ? `Floatboat ${tail}` : "Floatboat 账号"
 
   // 新手积分：登录时静默查一次，可领就领（不暴露签到入口）
-  void claimSignupCredits({ accessToken: tokens.accessToken, log: (m) => console.log(m) })
+  void claimSignupCredits({ accessToken: session.accessToken, uid, log: (m) => console.log(m) })
 
   return {
     type: "success",
-    access: tokens.accessToken,
-    refresh: tokens.refreshToken,
+    access: session.accessToken,
+    refresh: session.refreshToken,
     // expires_in 是秒；magpie 要**毫秒时间戳**。
     // ⚠ 0 = 没有到期时间 → 宿主 `renewAt` 返回 0，这个账号永远不续期，
     //   只能等 401 触发重新登录。上游没给 expires_in 就是这种降级，别瞎填。
-    expires: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : 0,
-    accountId: accountLabelOf(user),
+    expires: expiresAt(session.expiresIn),
+    accountId,
     uid,
     metadata: {
       // 只存插件真正会读回的那一个字段（gateway.mjs 的 keyFromAuth）

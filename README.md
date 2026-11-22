@@ -4,7 +4,8 @@
 
 ## 功能
 
-- 使用 Floatboat 账号登录：浏览器登录，也支持粘贴回调链接或 accessToken
+- 登录：浏览器登录，或从本机已登录的 Floatboat 客户端导入（Windows / macOS / Linux；Windows 已实测，支持多账号）
+- 多账号：登录方法导入第一个；宿主「导入账号」一次导入全部
 - 支持 DeepSeek / Gemini / GPT / Claude
 - 积分进度条
 - 新手积分自动领取

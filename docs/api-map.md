@@ -61,6 +61,7 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
 
 - 桌面端把数据放在 `%APPDATA%\floatboat\.floatboat\app.db`，**SQLCipher 加密**；
   密钥在 `db-encryption-key.enc`，`v10` + AES-256-GCM，主密钥由 Chromium
-  `Local State` 的 `os_crypt.encrypted_key` 经 DPAPI 解开。插件**不碰**这些文件。
+  `Local State` 的 `os_crypt.encrypted_key` 经 DPAPI 解开。插件「从本机导入」时
+  **只读**这些文件，不修改、不上传。
 - 本地服务端口：`19824`（主版本）/ `19825`（DeepSeek Agent 变体）。
 - 客户端模型选择器里的倍率是 New API 的 model ratio，只用于展示。

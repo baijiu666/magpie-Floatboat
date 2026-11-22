@@ -327,17 +327,11 @@ const HOOK_SOURCE = `(() => {
 
 /**
  * 从任意「像是回调」的字符串里取 code / state。
- * 认这些形状：aoe://auth/callback?code=…&state=…、https://floatboat.ai/…?code=…&state=…、裸 code。
+ * 认这些形状：aoe://auth/callback?code=…&state=…、https://floatboat.ai/…?code=…&state=…
  */
 export function parseCallback(raw) {
   const text = String(raw ?? "").trim()
   if (!text) return null
-  // 纯 code（手动粘贴的裸授权码）：不能含 ? & : 空白，且要有基本长度。
-  // ⚠ 关键：about:blank / chrome://… / 普通 https 链接都含 ":"，绝不能被当成裸 code，
-  // 否则受控浏览器初始页 about:blank 会被误判成授权码，登录流程立刻拿假 code 去换 token。
-  if (!/[?&:\s]/.test(text) && text.length >= 8) {
-    return { code: text, state: "", url: "" }
-  }
   let url
   try {
     url = new URL(text)
@@ -362,10 +356,9 @@ export function parseCallback(raw) {
  * @param {string} o.url 登录页（带 state）
  * @param {number} [o.timeoutMs] 默认 5 分钟
  * @param {AbortSignal} [o.signal]
- * @param {(msg:string)=>void} [o.onProgress] 给用户看的一句话进展
  * @returns {Promise<{code:string,state:string,url:string,browser:string}>}
  */
-export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal, onProgress }) {
+export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
 
   const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
@@ -433,7 +426,6 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const deadline = Date.now() + timeoutMs
-  let lastProgress = 0
   try {
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new Error("登录已取消")
@@ -448,15 +440,11 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
         }
       }
 
-      if (onProgress && Date.now() - lastProgress > 15_000) {
-        lastProgress = Date.now()
-        onProgress("等待浏览器里的登录完成…（登录成功会自动回到这里）")
-      }
       await new Promise((r) => setTimeout(r, 700))
     }
     throw new Error(
       `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。` +
-        "可以改用「粘贴回调链接 / 授权码」把浏览器地址栏里 aoe://… 那条链接贴进来。",
+        "可以改用「从本机导入」，或重试一次浏览器登录。",
     )
   } finally {
     for (const s of sessions.values()) s.close()

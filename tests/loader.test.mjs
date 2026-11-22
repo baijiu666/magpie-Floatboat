@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FloatboatPlugin } from "../index.mjs"
-import { withStubFetch } from "./helpers.mjs"
+import { json, withStubFetch } from "./helpers.mjs"
 
 const sseResponse = () =>
   new Response('data: {"id":"x","choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
@@ -97,6 +97,48 @@ test("model 不需要改写时 body 原样透传，不重新序列化", async ()
     async (calls) => {
       await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", { method: "POST", body: rawBody })
       assert.equal(calls[0].init.body, rawBody)
+    },
+  )
+})
+
+test("401 重取后的新 key 留在内存缓存，后续请求不再重取", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-cache", metadata: { newapiKey: "sk-stale" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  let gatewayHits = 0
+  let keyHits = 0
+
+  await withStubFetch(
+    (url, init) => {
+      if (url.includes("newapi.aoe.chat")) {
+        gatewayHits++
+        const authz = init.headers.get("authorization")
+        if (authz === "Bearer sk-stale") return new Response(JSON.stringify({ error: { message: "bad key" } }), { status: 401 })
+        return sseResponse()
+      }
+      if (url.includes("/api/desktop/newapi/key")) {
+        keyHits++
+        return json({ api_key: "sk-fresh" })
+      }
+      return json({})
+    },
+    async (calls) => {
+      const first = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "lite", messages: [] }),
+      })
+      assert.equal(first.status, 200)
+      const second = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "lite", messages: [] }),
+      })
+      assert.equal(second.status, 200)
+      assert.equal(keyHits, 1)
+      const authz = calls
+        .filter((call) => call.url.includes("newapi.aoe.chat"))
+        .map((call) => call.init.headers.get("authorization"))
+      assert.deepEqual(authz, ["Bearer sk-stale", "Bearer sk-fresh", "Bearer sk-fresh"])
+      assert.equal(gatewayHits, 3)
     },
   )
 })

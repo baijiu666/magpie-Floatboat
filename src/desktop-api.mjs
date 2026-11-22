@@ -38,10 +38,10 @@ function tokensOf(raw) {
 }
 
 /** 授权码换 token */
-export async function exchangeCode({ code, state, deviceId, codeVerifier, signal }) {
+export async function exchangeCode({ code, state, deviceId, signal }) {
   const raw = await apiFetch(`${WEB_BASE}/api/desktop/auth/exchange`, {
     method: "POST",
-    json: { code, state, deviceId: deviceId ?? null, ...(codeVerifier ? { codeVerifier } : {}) },
+    json: { code, state, deviceId: deviceId ?? null },
     signal,
     timeoutMs: 30_000,
   })

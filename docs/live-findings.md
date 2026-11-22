@@ -19,8 +19,8 @@ Chromium Local State.os_crypt.encrypted_key
                  ──解 v2:──► 明文：JWT access_token、refresh_token、sk- api_key
 ```
 
-所以插件**可以**做到「从本机客户端导入」，不用弹浏览器。当前版本先用手动导入的凭据验证，
-「从本机客户端导入」作为后续增强（需要引入 better-sqlite3-multiple-ciphers 原生依赖）。
+所以插件**可以**做到「从本机客户端导入」，不用弹浏览器。0.1.7 已实现：
+用 `@7mind.io/sqlcipher-wasm` 读 `app.db`（WASM，无原生编译），不修改客户端文件。
 
 ## 二、user/me 的真实字段
 

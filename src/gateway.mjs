@@ -10,7 +10,7 @@
 import { CHAT_TIMEOUT_MS, GATEWAY_BASE, KEY_TTL_MS, USER_AGENT } from "./config.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
 import { tokenOf } from "./auth.mjs"
-import { errorResponse, jsonResponse } from "./http.mjs"
+import { errorResponse, errorText, jsonResponse, timeoutSignal } from "./http.mjs"
 
 /** uid → { key, at } */
 const keyCache = new Map()
@@ -39,11 +39,12 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
   const token = tokenOf(auth)
 
   if (!force) {
-    const fromAuth = keyFromAuth(auth)
-    if (fromAuth) return fromAuth
-
+    // 401 重取后内存缓存里是新的，metadata 里可能还是旧的：缓存优先
     const hit = keyCache.get(uid)
     if (hit && Date.now() - hit.at < KEY_TTL_MS) return hit.key
+
+    const fromAuth = keyFromAuth(auth)
+    if (fromAuth) return fromAuth
   }
 
   if (!token) {
@@ -73,9 +74,7 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
  */
 export async function forwardChat({ path, method, body, headers, auth, getAuth, signal }) {
   const target = `${GATEWAY_BASE}${path}`
-  const signals = [AbortSignal.timeout(CHAT_TIMEOUT_MS)]
-  if (signal) signals.push(signal)
-  const combined = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
+  const combined = timeoutSignal(CHAT_TIMEOUT_MS, signal)
 
   const send = async (key) => {
     const h = new Headers()
@@ -105,7 +104,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     } catch (e) {
       return errorResponse(
         401,
-        `模型网关鉴权失败，且无法重取 key：${String(e?.message ?? e)}`,
+        `模型网关鉴权失败，且无法重取 key：${errorText(e)}`,
         "authentication_error",
         "sign_in_required",
       )

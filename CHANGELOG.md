@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## 0.1.7 — 2026-11-23
+
+- 登录方式只保留「浏览器登录」，并新增「从本机导入」：读取已登录 Floatboat 客户端的 `app.db`（SQLCipher），支持 Windows DPAPI 与 macOS Keychain / Linux libsecret 的候选密钥。
+- 多账号：登录方法导入第一个账号；`auth.import` 一次读取 `user_auth` 的全部行并交给宿主批量导入。
+- 本机导入加固：keychain/DPAPI 改异步（不阻塞宿主）、SQLCipher 初始化缓存、raw key 优先、凭据密钥缺失明确报错、多账号去重。
+- 续期：上游 400/401/403 抛 `signIn="expired"`，不再无限退避；不再强制重取 `sk-` key；静默领取按 uid 节流。
+- 网关：401 重取到的新 key 内存缓存优先，后续请求不再继续用旧 key。
+- 业务错误不再一律映射 401；只有明确的登录问题才 401，其余 502。
+- 删除「粘贴回调链接 / 授权码」和「Floatboat accessToken（粘贴）」两条，以及未引用的 `hook-test` / `live401` / `live-auth-paths` 脚本。
+- 新增 `@7mind.io/sqlcipher-wasm` 依赖（WASM，无原生编译）；本机导入只读客户端文件；`tests` 纳入打包。
+- 低收益清理：模型条目改为启动时建一次、每次只复制外层表；错误文案统一走 `errorText`。
+- 测试 49 项；版本 0.1.7。
+
 ## 0.1.6 — 2026-11-23
 
 - **去掉「签到」入口**：新手积分是注册后的两笔一次性奖励（首日 200 / 次日 300），不是每日签到。删除 `auth.checkin` 钩子和 `src/checkin.mjs`，宿主不再在每个账号旁画「立即签到」。

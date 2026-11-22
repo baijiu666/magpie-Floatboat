@@ -47,33 +47,23 @@ test("config 钩子：用户已有自己的 provider 条目时也要补齐，不
   assert.ok(cfg3.provider.floatboat.models)
 })
 
-test("auth.methods：oauth 不带 placeholder，api 带；都带 i18n labels", async () => {
+test("auth.methods：浏览器登录 + 从本机导入，都带 i18n", async () => {
   const p = await FloatboatPlugin({}, {})
   const ms = p.auth.methods
   assert.ok(Array.isArray(ms), "methods 必须是静态数组（宿主 .map 它）")
   assert.deepEqual(
     ms.map((m) => m.type),
-    ["oauth", "oauth", "api"],
+    ["oauth", "api"],
   )
   for (const m of ms) {
     assert.equal(typeof m.label, "string")
     assert.ok(m.labels?.en, `${m.label} 缺英文标签`)
-  }
-  // oauth 必须有 authorize 自己完成流程；api 类型可以不实现（宿主直接收输入框里的 key）
-  for (const m of ms.filter((x) => x.type === "oauth")) {
     assert.equal(typeof m.authorize, "function", `${m.label} 缺 authorize`)
+    assert.equal(m.placeholder, undefined)
   }
-  for (const m of ms.filter((x) => x.type === "oauth")) assert.equal(m.placeholder, undefined)
-  assert.equal(typeof ms[2].placeholder, "string")
-})
-
-test("粘贴回调那条：method = code，callback 认 code/state", async () => {
-  const p = await FloatboatPlugin({}, {})
-  const a = await p.auth.methods[1].authorize()
-  assert.equal(a.method, "code")
-  assert.equal(a.opened, true)
-  const bad = await a.callback("这不是链接")
-  assert.equal(bad.type, "failed")
+  assert.equal(ms[1].keyless, true, "从本机导入不应让宿主追问 key")
+  assert.equal(typeof p.auth.import, "function", "多账号走 auth.import")
+  assert.match(p.auth.importFrom, /Floatboat/)
 })
 
 test("usage：未登录时给 error + signIn，不抛栈", async () => {

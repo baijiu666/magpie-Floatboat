@@ -24,27 +24,27 @@ const K = 1024
  */
 export const CATALOG = [
   // ── 默认 lite 档 ─────────────────────────────────────────────
-  { id: "lite", name: "Lite 模式", ratio: 0.1, vendor: "floatboat", context: 128 * K, output: 16 * K },
+  { id: "lite", name: "Lite 模式", ratio: 0.1, context: 128 * K, output: 16 * K },
 
   // ── DeepSeek ────────────────────────────────────────────────
-  { id: "deepseek-v4.1-flash", name: "DeepSeek-v4.1-flash", ratio: 0.1, vendor: "deepseek", context: 128 * K, output: 32 * K },
-  { id: "deepseek-v4-pro", name: "DeepSeek-v4-pro", ratio: 0.3, vendor: "deepseek", context: 128 * K, output: 32 * K, reasoning: true },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek-v4.1-flash", ratio: 0.1, context: 128 * K, output: 32 * K },
+  { id: "deepseek-v4-pro", name: "DeepSeek-v4-pro", ratio: 0.3, context: 128 * K, output: 32 * K, reasoning: true },
 
   // ── Gemini ──────────────────────────────────────────────────
-  { id: "gemini-3.8-flash", name: "Gemini-3.8-flash", ratio: 0.25, vendor: "google", context: 1_000 * K, output: 64 * K, vision: true },
-  { id: "gemini-4-hydrogen", name: "Gemini-4-hydrogen", ratio: 0.6, vendor: "google", context: 1_000 * K, output: 64 * K, vision: true, access: "pro" },
-  { id: "gemini-4-argon", name: "Gemini-4-argon", ratio: 0.8, vendor: "google", context: 1_000 * K, output: 64 * K, vision: true, access: "pro" },
-  { id: "gemini-4-neon", name: "Gemini-4-neon", ratio: 1, vendor: "google", context: 1_000 * K, output: 64 * K, vision: true },
-  { id: "gemini-4-carbon", name: "Gemini-4-carbon", ratio: 1.5, vendor: "google", context: 1_000 * K, output: 64 * K, vision: true },
+  { id: "gemini-3.8-flash", name: "Gemini-3.8-flash", ratio: 0.25, context: 1_000 * K, output: 64 * K, vision: true },
+  { id: "gemini-4-hydrogen", name: "Gemini-4-hydrogen", ratio: 0.6, context: 1_000 * K, output: 64 * K, vision: true, access: "pro" },
+  { id: "gemini-4-argon", name: "Gemini-4-argon", ratio: 0.8, context: 1_000 * K, output: 64 * K, vision: true, access: "pro" },
+  { id: "gemini-4-neon", name: "Gemini-4-neon", ratio: 1, context: 1_000 * K, output: 64 * K, vision: true },
+  { id: "gemini-4-carbon", name: "Gemini-4-carbon", ratio: 1.5, context: 1_000 * K, output: 64 * K, vision: true },
 
   // ── OpenAI 系 ───────────────────────────────────────────────
-  { id: "gpt-6.2-sol", name: "GPT-6.2-sol", ratio: 0.8, vendor: "openai", context: 400 * K, output: 32 * K, vision: true, reasoning: true },
-  { id: "gpt-6.1-sol", name: "GPT-6.1-sol", ratio: 0.8, vendor: "openai", context: 400 * K, output: 32 * K, vision: true, reasoning: true },
-  { id: "gpt-6.2-astra", name: "GPT-6.2-astra", ratio: 3.2, vendor: "openai", context: 400 * K, output: 32 * K, vision: true, reasoning: true },
-  { id: "gpt-6-astra", name: "GPT-6-astra", ratio: 4, vendor: "openai", context: 400 * K, output: 32 * K, vision: true, reasoning: true, access: "pro" },
+  { id: "gpt-6.2-sol", name: "GPT-6.2-sol", ratio: 0.8, context: 400 * K, output: 32 * K, vision: true, reasoning: true },
+  { id: "gpt-6.1-sol", name: "GPT-6.1-sol", ratio: 0.8, context: 400 * K, output: 32 * K, vision: true, reasoning: true },
+  { id: "gpt-6.2-astra", name: "GPT-6.2-astra", ratio: 3.2, context: 400 * K, output: 32 * K, vision: true, reasoning: true },
+  { id: "gpt-6-astra", name: "GPT-6-astra", ratio: 4, context: 400 * K, output: 32 * K, vision: true, reasoning: true, access: "pro" },
 
   // ── Anthropic ───────────────────────────────────────────────
-  { id: "claude-sonnet-5.5", name: "Claude-sonnet-5.5", ratio: 0.8, vendor: "anthropic", context: 200 * K, output: 64 * K, vision: true, access: "pro" },
+  { id: "claude-sonnet-5.5", name: "Claude-sonnet-5.5", ratio: 0.8, context: 200 * K, output: 64 * K, vision: true, access: "pro" },
 ]
 
 /** 别名：客户端里也出现过这些名字（bundle 常量 / 旧版本缓存），统一收敛到上面的 id */
@@ -119,9 +119,9 @@ function toModelEntry(m) {
   }
 }
 
-/** config 钩子用的静态表（未登录时也要有内容） */
+const TEMPLATE = Object.fromEntries(CATALOG.map((m) => [m.id, toModelEntry(m)]))
+
+/** config 钩子用的静态表（未登录时也要有内容）；外层每次新建，条目复用 */
 export function staticModelTable() {
-  const out = {}
-  for (const m of CATALOG) out[m.id] = toModelEntry(m)
-  return out
+  return { ...TEMPLATE }
 }

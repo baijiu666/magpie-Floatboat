@@ -1,7 +1,7 @@
 {
   "name": "magpie-floatboat",
-  "version": "0.1.6",
-  "description": "magpie-Floatboat：把 Floatboat 桌面端背后的 New API 模型网关接进 magpie —— 浏览器登录换 sk- key，13 个模型、积分进度条、新手积分自动领取。",
+  "version": "0.1.7",
+  "description": "magpie-Floatboat：把 Floatboat 桌面端背后的 New API 模型网关接进 magpie —— 浏览器登录 / 从本机导入换 sk- key，13 个模型、积分进度条、新手积分自动领取。",
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
@@ -9,6 +9,7 @@
     "index.mjs",
     "src",
     "scripts",
+    "tests",
     "README.md",
     "AGENTS.md",
     "CHANGELOG.md",
@@ -27,6 +28,9 @@
     "aoe"
   ],
   "license": "MIT",
+  "dependencies": {
+    "@7mind.io/sqlcipher-wasm": "^1.4.0"
+  },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },

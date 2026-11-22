@@ -4,10 +4,15 @@
 // 登录和 token 续期时查一次状态，可领就 POST；不可领就等下一次，不需要定时器。
 
 import { WEB_BASE } from "./config.mjs"
-import { apiFetch, numberOrNull } from "./http.mjs"
+import { apiFetch, errorText, numberOrNull } from "./http.mjs"
 import { unwrap } from "./desktop-api.mjs"
 
 const CLAIM_PATH = "/api/v1/users/me/newapi/signup-credits/claim"
+const HOUR = 3600_000
+const ALREADY = /already|claimed|已领取|重复/i
+
+/** uid → 下次允许检查的时间；领完后 24h 内不再打状态接口 */
+const nextCheck = new Map()
 
 async function request(accessToken, method = "GET") {
   return apiFetch(`${WEB_BASE}${CLAIM_PATH}`, {
@@ -18,22 +23,44 @@ async function request(accessToken, method = "GET") {
 }
 
 /** 静默检查并领取；失败只写日志，不影响登录或对话 */
-export async function claimSignupCredits({ accessToken, log } = {}) {
+export async function claimSignupCredits({ accessToken, uid, log } = {}) {
   if (!accessToken) return
+
+  const key = String(uid || accessToken.slice(-12) || "default")
+  const now = Date.now()
+  if (now < (nextCheck.get(key) ?? 0)) return
+
   try {
     const status = unwrap(await request(accessToken))
-    if (!status?.claimable) return
+    if (status?.claimable) {
+      const body = unwrap(await request(accessToken, "POST"))
+      const credit =
+        numberOrNull(body?.creditBalance?.remainingCredits) ??
+        numberOrNull(body?.creditsAmount) ??
+        numberOrNull(body?.amount)
+      log?.(`[floatboat] 新手积分已领取${credit !== null ? `：${credit}` : ""}`)
+      nextCheck.set(key, now + 24 * HOUR)
+      return
+    }
 
-    const body = unwrap(await request(accessToken, "POST"))
-    const credit =
-      numberOrNull(body?.creditBalance?.remainingCredits) ??
-      numberOrNull(body?.creditsAmount) ??
-      numberOrNull(body?.amount)
-    log?.(`[floatboat] 新手积分已领取${credit !== null ? `：${credit}` : ""}`)
+    const endsAt = status?.endsAt ? Date.parse(status.endsAt) : NaN
+    nextCheck.set(key, Number.isFinite(endsAt) ? Math.max(now, endsAt) + 2000 : now + 24 * HOUR)
   } catch (e) {
-    const msg = String(e?.message ?? e)
-    // 401 = 登录过期（交给宿主续期）；already = 已经领过，都不用重试
-    if (e?.status === 401 || /already|claimed|已领取|重复/i.test(msg)) return
+    const msg = errorText(e)
+    if (ALREADY.test(msg)) {
+      nextCheck.set(key, now + 24 * HOUR)
+      return
+    }
+    if (e?.status === 401) {
+      // 登录过期：交给宿主续期，下次用新 token 再查
+      nextCheck.delete(key)
+      return
+    }
+    if (e?.status === 404) {
+      nextCheck.set(key, now + 6 * HOUR)
+      return
+    }
     log?.(`[floatboat] 新手积分检查失败：${msg}`)
+    nextCheck.set(key, now + HOUR)
   }
 }
