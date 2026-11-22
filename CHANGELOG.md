@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 0.1.8 — 2026-11-23
+
+修「长会话被 402 卡死」这条链路。全部结论来自对 `newapi.aoe.chat` 的实测（同一批免费账号）：
+
+- **402 的真实含义**：newapi 按 `prompt + max_tokens` 的**上限成本**预授权，余额不够就整条拒绝。
+  实测 13.9 万 / 17.4 万 token 的 prompt 能过，20.9 万 / 22.6 万被 402 拒；
+  `max_tokens` 取 8 还是 4096 结果完全一样 —— 预扣由 prompt 主导，压输出长度救不回临界请求。
+  中文约 1.15 字符/token（不是 4）。
+- **注入 `prompt_cache_key`**：上游按 prompt 前缀缓存，命中部分读价是原价的 1/50
+  （`input_cache_read 0.000000003` vs `prompt 0.00000015`；实测 `cached_tokens 155264/155332`）。
+  但 `dsh` 只在 `api.openai.com` 或显式 `cacheRetention=long` 时才发这个字段，走 magpie 永远不带，
+  于是每一轮都全价重算。现在用「system + 第一条 user」算出稳定 key（`fbc-<sha1:24>`），
+  客户端自带的 key 不覆盖，坏 body 原样透传。
+- **402 先换号再报死**：换一个账号重试一次，仍失败才返回；文案给出本次字符数、估算 token，
+  以及实测过的过/拒线和三条可执行走法。
+- **4xx 留证**：`logRequest` 只记结构摘要（keys / model / max_tokens / reasoning_effort /
+  tools 名 / 消息角色序列 / 图片数 / 字符数），不记正文，写 `MAGPIE_FLOATBOAT_LOG`
+  （默认 `~/.cache/magpie/floatboat-upstream.log`，由调用方轮转）。
+- **`deepseek-v4.1-flash` 的 context 估计 128K → 1M**：`/v1/models` 被上游关掉（404
+  `feature_not_supported`），模型表的 context 是插件估计值，却被宿主拿去当本地预检闸门；
+  同一个模型走路由组实测 1,048,563 token 通过、1,048,576 被成员「码道 CodeArts」400 拒。
+  估计值留在 128K 会把 19 万 token 的正常会话判成「超出 131K 上下文 · 已跳过」。
+- 过饱和重试默认仍是 0 次：宿主本来就会换账号重试（每换一个账号再调一次 `forwardChat`），
+  插件再叠加一层会把一次失败放大成 N 倍请求。要原地重试用 `MAGPIE_FLOATBOAT_RETRIES=1`。
+
 ## 0.1.7 — 2026-11-23
 
 - 登录方式只保留「浏览器登录」，并新增「从本机导入」：读取已登录 Floatboat 客户端的 `app.db`（SQLCipher），支持 Windows DPAPI 与 macOS Keychain / Linux libsecret 的候选密钥。
