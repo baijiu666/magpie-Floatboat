@@ -7,6 +7,9 @@
 //   · 模型网关：https://newapi.aoe.chat     （New API，OpenAI + Anthropic 双协议）
 //   · 模型网关鉴权：/api/desktop/newapi/key 发的 sk-… key
 
+import { homedir } from "node:os"
+import { join } from "node:path"
+
 /** magpie 里的 provider id（小写，全局唯一） */
 export const PROVIDER = "floatboat"
 
@@ -41,6 +44,21 @@ export const CHAT_TIMEOUT_MS = 600_000
 
 /** newapi key 的内存缓存时长（key 基本不变，但换账号/换套餐时可能会换） */
 export const KEY_TTL_MS = 30 * 60_000
+
+/**
+ * 上游过饱和（502 / 503 / 504）时本插件自己再重试几次。
+ *
+ * 默认 0：magpie 宿主本来就会在账号池里轮换重试（每换一个账号就再调一次 forwardChat），
+ * 插件再叠加一层会把「一次失败」放大成 N 倍请求，反而把饱和的通道压得更死。
+ * 只有确认某个账号单独抽风、需要原地重试时，才用 MAGPIE_FLOATBOAT_RETRIES=1 打开。
+ */
+export const CHAT_RETRIES = Number(process.env.MAGPIE_FLOATBOAT_RETRIES ?? 0)
+export const CHAT_RETRY_BASE_MS = Number(process.env.MAGPIE_FLOATBOAT_RETRY_BASE_MS ?? 3_000)
+
+/** 调试：MAGPIE_FLOATBOAT_DEBUG=1 时连 200 的响应也记；默认只记 4xx/5xx（含原始错误体） */
+export const DEBUG = process.env.MAGPIE_FLOATBOAT_DEBUG === "1"
+export const DEBUG_LOG_FILE =
+  process.env.MAGPIE_FLOATBOAT_LOG || join(homedir(), ".cache", "magpie", "floatboat-upstream.log")
 
 /** 卡片的图标（SVG data URL，深底 + 琥珀色帆） */
 export const ICON =
