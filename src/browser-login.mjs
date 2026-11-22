@@ -266,12 +266,16 @@ class CdpSession {
 /**
  * 注入到页面里的钩子：截 deep link，但不放行。
  * 用 Location.prototype 上的访问器拦截，覆盖 location.href / assign / replace / window.open / <a>.click。
+ * 另外把 state 记在 window.__magpieFloatboatState 上，并给 pushState / replaceState 补 state，
+ * 防止 SPA 路由或语言切换把 ?state= 弄丢。
  */
-const HOOK_SOURCE = `(() => {
+const hookSource = (state) => `(() => {
   if (window.__magpieFloatboatHook) return 'installed'
   window.__magpieFloatboatHook = true
+  window.__magpieFloatboatState = ${JSON.stringify(String(state ?? ""))}
   window.__magpieFloatboatCaptured = []
   var DEEP = /^(aoe|dsagent):\/\//i
+  var STATE = window.__magpieFloatboatState
   function push(u) {
     try {
       var s = String(u == null ? '' : u)
@@ -281,6 +285,15 @@ const HOOK_SOURCE = `(() => {
       }
     } catch (e) {}
   }
+  function withState(u) {
+    try {
+      if (!STATE) return u
+      var s = String(u)
+      if (!/desktop-sign-in/.test(s)) return u
+      if (/[?&]state=/.test(s)) return u
+      return s + (s.indexOf('?') >= 0 ? '&' : '?') + 'state=' + encodeURIComponent(STATE)
+    } catch (e) { return u }
+  }
   try {
     var d = Object.getOwnPropertyDescriptor(Location.prototype, 'href')
     if (d && d.set) {
@@ -288,7 +301,7 @@ const HOOK_SOURCE = `(() => {
         configurable: true,
         enumerable: d.enumerable,
         get: function () { return d.get.call(this) },
-        set: function (v) { push(v); if (DEEP.test(String(v))) return; return d.set.call(this, v) }
+        set: function (v) { push(v); if (DEEP.test(String(v))) return; return d.set.call(this, withState(v)) }
       })
     }
   } catch (e) {}
@@ -299,7 +312,7 @@ const HOOK_SOURCE = `(() => {
       Location.prototype[m] = function (v) {
         push(v)
         if (DEEP.test(String(v))) return undefined
-        return orig.call(this, v)
+        return orig.call(this, withState(v))
       }
     })
   } catch (e) {}
@@ -321,6 +334,18 @@ const HOOK_SOURCE = `(() => {
       } catch (e) {}
       return ac.call(this)
     }
+  } catch (e) {}
+  try {
+    ['pushState', 'replaceState'].forEach(function (m) {
+      var orig = History.prototype[m]
+      if (typeof orig !== 'function') return
+      History.prototype[m] = function (s, t, u) {
+        if (u != null) {
+          try { u = withState(u) } catch (e) {}
+        }
+        return orig.call(this, s, t, u)
+      }
+    })
   } catch (e) {}
   return 'ok'
 })()`
@@ -349,6 +374,32 @@ export function parseCallback(raw) {
 }
 
 /**
+ * 把 state 补回登录页地址。
+ *
+ * 上游登录页是客户端渲染的：URL 上没有 `?state=` 时，页面只画一行
+ * 「Missing state. Please re-open login from floatboat Desktop.」然后不再有任何动作。
+ * 现实里 state 会丢：宿主可能另外打开一次裸地址、语言切换 / 路由重写会重写 query、
+ * 或者用户自己从地址栏进过一次。这里把归一逻辑做成纯函数，既给受控浏览器兜底重导航，
+ * 也方便单测。
+ *
+ * 只处理 `/desktop-sign-in`（允许 /en 之类的前缀）；其它地址原样返回。
+ */
+export function ensureStateInUrl(rawUrl, state) {
+  const text = String(rawUrl ?? "")
+  if (!state) return text
+  let url
+  try {
+    url = new URL(text)
+  } catch {
+    return text
+  }
+  if (!/\/desktop-sign-in\/?$/.test(url.pathname)) return url.toString()
+  if (url.searchParams.get("state")) return url.toString()
+  url.searchParams.set("state", state)
+  return url.toString()
+}
+
+/**
  * 打开受控浏览器，等 deep link 回调，返回 code/state。
  *
  * @param {object} o
@@ -360,6 +411,10 @@ export function parseCallback(raw) {
  */
 export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
+
+  // 登录页必须带 state；丢了页面只会显示 "Missing state" 然后什么都不做。
+  const state = new URL(url).searchParams.get("state") || ""
+  const healUrl = ensureStateInUrl(url, state)
 
   const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
   const port = await freePort()
@@ -381,6 +436,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   const sessions = new Map()
   const captured = []
   const seenUrl = new Set()
+  const healAt = new Map()
 
   const push = (u) => {
     if (!u || typeof u !== "string") return
@@ -399,8 +455,8 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       sessions.set(t.id, s)
       s.send("Page.enable").catch(() => {})
       s.send("Network.enable").catch(() => {})
-      s.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }).catch(() => {})
-      s.send("Runtime.evaluate", { expression: HOOK_SOURCE, returnByValue: true }).catch(() => {})
+      s.send("Page.addScriptToEvaluateOnNewDocument", { source: hookSource(state) }).catch(() => {})
+      s.send("Runtime.evaluate", { expression: hookSource(state), returnByValue: true }).catch(() => {})
       s.on("Network.requestWillBeSent", (p) => push(p?.request?.url))
       s.on("Page.frameRequestedNavigation", (p) => push(p?.url))
       s.on("Page.frameNavigated", (p) => push(p?.frame?.url))
@@ -408,21 +464,40 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const readCaptured = async (s) => {
-    // 一次 CDP 往返同时取注入钩子截到的地址和当前 location
+    // 一次 CDP 往返同时取：钩子截到的地址、当前 location、页面可见文本（判断是否缺 state）
     const r = await s
       .send("Runtime.evaluate", {
         expression:
-          "JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h: String(location.href || '') })",
+          "JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h: String(location.href || ''), t: String((document.body && document.body.innerText) || '').slice(0, 4000) })",
         returnByValue: true,
       })
       .catch(() => null)
     const raw = r?.result?.value
-    if (typeof raw !== "string") return
+    if (typeof raw !== "string") return null
     try {
-      const { c, h } = JSON.parse(raw)
+      const { c, h, t } = JSON.parse(raw)
       if (Array.isArray(c)) for (const u of c) push(u)
       if (h) push(String(h))
-    } catch {}
+      return { href: String(h || ""), text: String(t || "") }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 兜底：登录页已经打开但 state 丢了（地址缺 ?state=，或页面上就是那行 "Missing state"）。
+   * 直接带 state 重新导航一次 —— 这是用户看到「Missing state」时唯一有效的自救。
+   */
+  const healIfStateLost = async (sid, s, page) => {
+    if (!page || !state) return
+    const lost = /desktop-sign-in/.test(page.href) && !/[?&]state=/.test(page.href)
+    const shown = /Missing state/i.test(page.text)
+    if (!lost && !shown) return
+    const last = healAt.get(sid) || 0
+    if (Date.now() - last < 2000) return
+    healAt.set(sid, Date.now())
+    console.log("[floatboat] 登录页缺少 state，已自动补回并重载")
+    await s.send("Page.navigate", { url: healUrl }).catch(() => {})
   }
 
   const deadline = Date.now() + timeoutMs
@@ -431,7 +506,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       if (signal?.aborted) throw new Error("登录已取消")
       await attachAll()
 
-      for (const s of sessions.values()) await readCaptured(s)
+      for (const [sid, s] of sessions) await healIfStateLost(sid, s, await readCaptured(s))
 
       for (const u of captured) {
         const parsed = parseCallback(u)

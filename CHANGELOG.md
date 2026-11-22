@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 0.1.8 — 2026-11-23
+
+- **修「Missing state」死路**：登录页（客户端渲染）在没有 `?state=` 时只显示
+  “Missing state. Please re-open login from floatboat Desktop.”，之后不再有任何动作。
+  受控浏览器现在做两件事：
+  1. 把 `state` 记住并给 SPA 的 `history.pushState/replaceState` 与 `location.assign/replace` 补 `state`，
+     防止语言切换 / 路由重写把 query 丢掉；
+  2. 每轮巡检当前地址与页面文本：一旦落到 `/desktop-sign-in` 但缺 `state`，或页面上出现
+     “Missing state”，就带 `state` 自动重新导航一次（2 秒节流，避免打转）。
+- 新增纯函数 `ensureStateInUrl(url, state)`（导出，含单测），供兜底重导航复用。
+- 测试 49 → 53 项。
+
 ## 0.1.7 — 2026-11-23
 
 - 登录方式只保留「浏览器登录」，并新增「从本机导入」：读取已登录 Floatboat 客户端的 `app.db`（SQLCipher），支持 Windows DPAPI 与 macOS Keychain / Linux libsecret 的候选密钥。

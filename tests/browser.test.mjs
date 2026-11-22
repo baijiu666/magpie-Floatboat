@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
-import { findBrowser } from "../src/browser-login.mjs"
+import { findBrowser, ensureStateInUrl } from "../src/browser-login.mjs"
 
 const WIN_ENV = {
   PROGRAMFILES: "C:\\Program Files",
@@ -41,4 +41,30 @@ test("findBrowser：固定路径都没有时才回退注册表", () => {
   })
   assert.equal(hit?.path, registered)
   assert.ok(lookups > 0, "固定路径落空后应查注册表")
+})
+
+// ── ensureStateInUrl：登录页丢了 ?state= 时的归一（对应 "Missing state"）──
+
+test("ensureStateInUrl：登录页缺 state 时补回", () => {
+  const out = ensureStateInUrl("https://floatboat.ai/desktop-sign-in", "abc-123")
+  assert.equal(out, "https://floatboat.ai/desktop-sign-in?state=abc-123")
+})
+
+test("ensureStateInUrl：已有 state 不重复添加", () => {
+  const src = "https://floatboat.ai/desktop-sign-in?state=keep"
+  assert.equal(ensureStateInUrl(src, "abc-123"), src)
+})
+
+test("ensureStateInUrl：带 locale 前缀也补，且保留原有参数", () => {
+  const out = ensureStateInUrl("https://floatboat.ai/en/desktop-sign-in?lang=en", "s1")
+  const u = new URL(out)
+  assert.equal(u.pathname, "/en/desktop-sign-in")
+  assert.equal(u.searchParams.get("lang"), "en")
+  assert.equal(u.searchParams.get("state"), "s1")
+})
+
+test("ensureStateInUrl：非登录页与非 URL 原样返回", () => {
+  assert.equal(ensureStateInUrl("https://floatboat.ai/terms", "s1"), "https://floatboat.ai/terms")
+  assert.equal(ensureStateInUrl("not a url", "s1"), "not a url")
+  assert.equal(ensureStateInUrl("https://floatboat.ai/desktop-sign-in", ""), "https://floatboat.ai/desktop-sign-in")
 })
