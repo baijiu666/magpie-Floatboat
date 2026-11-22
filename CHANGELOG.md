@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.1.8 — 2026-11-23
+
+- **长会话**：给 `/chat/completions` 注入稳定的 `prompt_cache_key`（`model + system + 第一条 user`，`fbc-<sha1:24>`）；客户端自带的不覆盖，`MAGPIE_FLOATBOAT_CACHE=0` 可关闭。
+- **402**：不再原样透传，改成可执行的余额不足错误（字符数 / 估算 token、`/compact`、换长上下文模型、领积分）；不自己换号重试，交给宿主轮换。
+- **模型**：`deepseek-v4.1-flash` 的 context 估计从 128K 调到 1,048,563（路由组实测通过值；1,048,576 被拒）。
+- **批量导入**：宿主的「导入账号」现在解析文件内容，支持 JSON 数组 / `{accounts}` / JSONL / 回调链接 / `sk-` key / `access|refresh`；按 token/code/key 去重，坏行只报行号不带原文。解析不出凭据时退回读本机客户端。
+- **多目录导入**：`FLOATBOAT_IMPORT_DIRS`（Windows `;`，其它 `:`）或插件选项 `importDirs`，多个客户端数据目录合并去重。
+- **登录页**：打开后发现 `/desktop-sign-in` 缺 `state` 或页面出现 “Missing state” 时，自动补 state 重新导航（2 秒节流）。
+- 测试 70 项；版本 0.1.8。
+
 ## 0.1.7 — 2026-11-23
 
 - 登录方式只保留「浏览器登录」，并新增「从本机导入」：读取已登录 Floatboat 客户端的 `app.db`（SQLCipher），支持 Windows DPAPI 与 macOS Keychain / Linux libsecret 的候选密钥。

@@ -42,6 +42,9 @@ export const CHAT_TIMEOUT_MS = 600_000
 /** newapi key 的内存缓存时长（key 基本不变，但换账号/换套餐时可能会换） */
 export const KEY_TTL_MS = 30 * 60_000
 
+/** 默认给请求注入 prompt_cache_key；MAGPIE_FLOATBOAT_CACHE=0 可关闭 */
+export const PROMPT_CACHE = process.env.MAGPIE_FLOATBOAT_CACHE !== "0"
+
 /** 卡片的图标（SVG data URL，深底 + 琥珀色帆） */
 export const ICON =
   "data:image/svg+xml;base64," +

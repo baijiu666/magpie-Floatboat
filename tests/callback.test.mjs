@@ -13,6 +13,11 @@ test("识别 https 回调（网页先跳自己域名的情况）", () => {
   assert.equal(r.state, "s")
 })
 
+test("外域 ?code= 不认（避免把第三方统计链接当回调）", () => {
+  assert.equal(parseCallback("https://analytics.example/p?code=abc&state=s"), null)
+  assert.equal(parseCallback("https://evilfloatboat.ai/p?code=abc"), null)
+})
+
 test("裸 code 不再被猜成授权码（粘贴入口已删）", () => {
   assert.equal(parseCallback("  raw-code-123  "), null)
 })

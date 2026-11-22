@@ -63,6 +63,15 @@ export function errorText(error) {
   return String(error?.message ?? error)
 }
 
+/** 把可能回显的 token / 深链从日志/错误文案里替换掉 */
+export function redact(text) {
+  return String(text ?? "")
+    .replace(/sk-[A-Za-z0-9._~-]+/g, "sk-[redacted]")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+/gi, "Bearer [redacted]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[jwt]")
+    .replace(/aoe:\/\/[^\s"'<>]+/gi, "aoe://[redacted]")
+}
+
 /** 组合超时与调用方 signal */
 export function timeoutSignal(timeoutMs, signal) {
   const signals = [AbortSignal.timeout(timeoutMs)]

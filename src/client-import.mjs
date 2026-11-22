@@ -12,6 +12,7 @@
 import { execFile, spawn } from "node:child_process"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -43,15 +44,63 @@ export function userDataDirs({ platform = process.platform, home = homedir(), en
   return APP_NAMES.map((name) => join(root, name))
 }
 
-function findDataDir(options = {}) {
-  const dirs = userDataDirs(options)
-  for (const dir of dirs) {
-    if (existsSync(join(dir, ".floatboat", "app.db"))) return dir
+/** 额外目录：显式 dirs + FLOATBOAT_IMPORT_DIRS（Windows 用 ;，其它平台用 :） */
+export function extraClientDirs({ platform = process.platform, env = process.env, dirs = [] } = {}) {
+  const out = []
+  const add = (value) => {
+    const text = String(value ?? "").trim().replace(/^["']|["']$/g, "")
+    if (!text) return
+    for (const part of text.split(platform === "win32" ? ";" : ":")) {
+      const clean = part.trim().replace(/^["']|["']$/g, "")
+      if (clean) out.push(clean)
+    }
   }
-  for (const dir of dirs) {
-    if (existsSync(join(dir, "Local State"))) return dir
+  for (const dir of Array.isArray(dirs) ? dirs : [dirs]) {
+    if (typeof dir === "string") add(dir)
   }
-  return null
+  add(env.FLOATBOAT_IMPORT_DIRS)
+  return out
+}
+
+/** 多目录合并后按 access / apiKey / refresh 去重，并补齐缺失字段 */
+export function dedupeAccounts(accounts) {
+  const map = new Map()
+  const order = []
+  for (const account of accounts ?? []) {
+    const key = String(account?.access || account?.apiKey || account?.refresh || "")
+    if (!key) continue
+    const prev = map.get(key)
+    if (prev) {
+      if (!prev.access && account.access) prev.access = account.access
+      if (!prev.refresh && account.refresh) prev.refresh = account.refresh
+      if (!prev.apiKey && account.apiKey) prev.apiKey = account.apiKey
+      continue
+    }
+    const copy = { ...account }
+    map.set(key, copy)
+    order.push(copy)
+  }
+  return order
+}
+
+/** 待扫描的客户端数据目录：显式/环境变量 + 平台默认，只保留有 app.db 的目录 */
+export function candidateDataDirs({ platform = process.platform, home, env, dirs = [], exists = existsSync } = {}) {
+  const list = []
+  const seen = new Set()
+  const push = (dir) => {
+    const text = String(dir ?? "").trim().replace(/[\\/]+$/, "")
+    if (!text) return
+    let key = text
+    if (platform === "win32" || platform === "darwin") key = key.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    list.push(text)
+  }
+
+  for (const dir of extraClientDirs({ platform, env, dirs })) push(dir)
+  for (const dir of userDataDirs({ platform, home, env })) push(dir)
+
+  return list.filter((dir) => exists(join(dir, ".floatboat", "app.db")))
 }
 
 function localStateBlob(dataDir) {
@@ -151,6 +200,52 @@ async function linuxSecret(app) {
   }
 }
 
+const keychainCache = new Map()
+
+/** 平台级的 Keychain/libsecret 候选（与 dataDir 无关，缓存一次） */
+async function keychainCandidates(platform) {
+  if (!keychainCache.has(platform)) {
+    const promise = (async () => {
+      const candidates = []
+      const seen = new Set()
+      const add = (password) => {
+        if (!password || seen.has(password)) return
+        seen.add(password)
+        const iterations = platform === "darwin" ? 1003 : 1
+        candidates.push(
+          { key: pbkdf2Sync(password, PBKDF2_SALT, iterations, 16, "sha1") },
+          { key: pbkdf2Sync(password, PBKDF2_SALT, iterations, 32, "sha1") },
+        )
+        // 有些版本直接把 keychain 密码当密钥（base64 或原文）
+        for (const raw of [Buffer.from(password, "base64"), Buffer.from(password, "utf8")]) {
+          if (raw.length === 16 || raw.length === 32) candidates.push({ key: raw })
+        }
+      }
+
+      for (const app of APP_NAMES) {
+        add(platform === "darwin" ? await macSecret(app) : await linuxSecret(app))
+      }
+      if (platform === "linux") {
+        // Chromium basic_text 兜底：没有可用 keyring 时用硬编码 password
+        add("peanuts")
+      }
+      if (!candidates.length) {
+        throw clientImportError(
+          platform === "darwin"
+            ? "读不到 Floatboat 的钥匙串。请解锁登录钥匙串，并允许读取 Floatboat Safe Storage。"
+            : "读不到 Floatboat 的 keyring。请安装并解锁 Secret Service（libsecret / gnome-keyring）。",
+        )
+      }
+      return candidates
+    })()
+    keychainCache.set(platform, promise)
+    promise.catch(() => {
+      if (keychainCache.get(platform) === promise) keychainCache.delete(platform)
+    })
+  }
+  return keychainCache.get(platform)
+}
+
 async function masterKeyCandidates(dataDir, platform) {
   if (platform === "win32") {
     try {
@@ -163,36 +258,7 @@ async function masterKeyCandidates(dataDir, platform) {
     throw clientImportError("没有读到 Floatboat 的 Windows 登录凭据。请先打开客户端登录一次。")
   }
 
-  const candidates = []
-  const seen = new Set()
-  const add = (password) => {
-    if (!password || seen.has(password)) return
-    seen.add(password)
-    const iterations = platform === "darwin" ? 1003 : 1
-    candidates.push(
-      { key: pbkdf2Sync(password, PBKDF2_SALT, iterations, 16, "sha1") },
-      { key: pbkdf2Sync(password, PBKDF2_SALT, iterations, 32, "sha1") },
-    )
-    // 有些版本直接把 keychain 密码当密钥（base64 或原文）
-    for (const raw of [Buffer.from(password, "base64"), Buffer.from(password, "utf8")]) {
-      if (raw.length === 16 || raw.length === 32) candidates.push({ key: raw })
-    }
-  }
-
-  for (const app of APP_NAMES) {
-    add(platform === "darwin" ? await macSecret(app) : await linuxSecret(app))
-  }
-  if (platform === "linux") {
-    // Chromium basic_text 兜底：没有可用 keyring 时用硬编码 password
-    add("peanuts")
-  }
-  if (!candidates.length) {
-    throw clientImportError(
-      platform === "darwin"
-        ? "读不到 Floatboat 的钥匙串。请解锁登录钥匙串，并允许读取 Floatboat Safe Storage。"
-        : "读不到 Floatboat 的 keyring。请安装并解锁 Secret Service（libsecret / gnome-keyring）。",
-    )
-  }
+  const candidates = (await keychainCandidates(platform)).map((candidate) => ({ key: candidate.key }))
 
   // Local State 里的 os_crypt.encrypted_key 通常还要再解一层，得到真正的主密钥
   const wrapped = localStateBlob(dataDir)
@@ -271,19 +337,15 @@ function dualDecode(value) {
   return [base64, hex].filter((buffer) => buffer.length)
 }
 
-function decodePart(text) {
-  return dualDecode(text)
-}
-
 /** 解析 `v2:nonce:tag:ciphertext`，返回候选字节组合 */
 function parseV2(value) {
   const text = String(value ?? "")
   if (!text.startsWith("v2:")) return []
   const parts = text.split(":")
   if (parts.length < 4) return []
-  const nonces = decodePart(parts[1])
-  const tags = decodePart(parts[2])
-  const ciphertexts = decodePart(parts.slice(3).join(":"))
+  const nonces = dualDecode(parts[1])
+  const tags = dualDecode(parts[2])
+  const ciphertexts = dualDecode(parts.slice(3).join(":"))
   const out = []
   for (const nonce of nonces) {
     if (nonce.length !== 12) continue
@@ -382,12 +444,14 @@ export function extractAccounts(rows, credentialKey) {
     }
 
     const accessPlain = access?.kind === "jwt" ? access.plain : jwts[0]
-    if (!accessPlain || seen.has(accessPlain)) continue
+    if (!accessPlain && !apiKey) continue
+    const key = accessPlain || apiKey
+    if (seen.has(key)) continue
     // 没有明确的 refresh_token 列就不猜：其它 JWT 可能是 id_token
     const refreshPlain = refresh?.kind === "jwt" ? refresh.plain : ""
 
-    seen.add(accessPlain)
-    accounts.push({ access: accessPlain, refresh: refreshPlain, apiKey })
+    seen.add(key)
+    accounts.push({ access: accessPlain || "", refresh: refreshPlain, apiKey })
   }
 
   if (!accounts.length) throw clientImportError("客户端数据库里没有可用的 access_token。请打开 Floatboat 重新登录一次。")
@@ -451,23 +515,18 @@ function openDatabase(sqlite, module, dbBytes, walBytes, dbKey) {
     try {
       module.FS.unlink(path)
       module.FS.unlink(`${path}-wal`)
+      module.FS.unlink(`${path}-shm`)
     } catch {}
   }
   throw clientImportError("数据库打不开：SQLCipher key 不对，或客户端数据库已损坏。请改用浏览器登录。")
 }
 
 /**
- * 从本机 Floatboat 客户端导入。
- * @param {{platform?:string, home?:string, env?:NodeJS.ProcessEnv}} [options]
- * @returns {Promise<{access:string, refresh:string, apiKey:string}>}
+ * 从一个客户端数据目录读取全部账号。
+ * @param {string} dataDir Electron userData 目录（其下有 .floatboat/app.db）
  */
-async function readClientAccounts(options = {}) {
+async function readAccountsFromDir(dataDir, options = {}) {
   const platform = String(options.platform ?? process.platform)
-  const dataDir = findDataDir({ ...options, platform })
-  if (!dataDir) {
-    throw clientImportError("没有找到 Floatboat 桌面端的数据目录。请先安装并登录一次客户端，或使用浏览器登录。")
-  }
-
   const appDir = join(dataDir, ".floatboat")
   const dbFile = join(appDir, "app.db")
   const keyFile = join(appDir, "db-encryption-key.enc")
@@ -476,12 +535,12 @@ async function readClientAccounts(options = {}) {
   }
 
   const masterKeys = await masterKeyCandidates(dataDir, platform)
-  const dbKey = decryptDbKey(readFileSync(keyFile), masterKeys)
-  const dbBytes = readFileSync(dbFile)
-  const walBytes = existsSync(`${dbFile}-wal`) ? readFileSync(`${dbFile}-wal`) : null
+  const [keyBytes, dbBytes] = await Promise.all([readFile(keyFile), readFile(dbFile)])
+  const walBytes = existsSync(`${dbFile}-wal`) ? await readFile(`${dbFile}-wal`) : null
+  const dbKey = decryptDbKey(keyBytes, masterKeys)
 
   const sqlite = await loadSqlite()
-  const module = sqlite.module ?? (typeof sqlite.getModule === "function" ? sqlite.getModule() : null)
+  const module = sqlite.module
   if (!module?.FS) throw clientImportError("SQLCipher 运行库初始化失败，请重新安装插件。")
 
   let db
@@ -519,6 +578,31 @@ async function readClientAccounts(options = {}) {
       } catch {}
     }
   }
+}
+
+/** 扫描所有候选目录，合并去重；某个目录失败不影响其它目录 */
+async function readClientAccounts(options = {}) {
+  const platform = String(options.platform ?? process.platform)
+  const dirs = candidateDataDirs({ ...options, platform })
+  if (!dirs.length) {
+    throw clientImportError("没有找到 Floatboat 桌面端的数据目录。请先安装并登录一次客户端，或使用浏览器登录。")
+  }
+
+  const accounts = []
+  const errors = []
+  for (const dir of dirs) {
+    try {
+      accounts.push(...(await readAccountsFromDir(dir, { ...options, platform })))
+    } catch (e) {
+      errors.push(e)
+    }
+  }
+
+  const merged = dedupeAccounts(accounts)
+  if (merged.length) return merged
+
+  const first = errors.find((e) => e?.name === "ClientImportError") ?? errors[0]
+  throw first ?? clientImportError("没有读到 Floatboat 账号。请打开客户端登录一次，或使用浏览器登录。")
 }
 
 /** 从本机导入第一个账号（登录方法用） */

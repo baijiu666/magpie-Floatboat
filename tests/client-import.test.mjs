@@ -3,9 +3,12 @@ import assert from "node:assert/strict"
 import { createCipheriv, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import {
+  candidateDataDirs,
+  dedupeAccounts,
   decryptDbKey,
   decryptV2,
   extractAccounts,
+  extraClientDirs,
   findCredentialKey,
   userDataDirs,
 } from "../src/client-import.mjs"
@@ -74,6 +77,54 @@ test("v2 密文 + credential key 端到端解析成账号", () => {
 test("错 credential key 解 v2 返回空，不返回乱码", () => {
   const value = sealV2("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", randomBytes(32))
   assert.equal(decryptV2(value, randomBytes(32)), "")
+})
+
+test("额外目录：显式 dirs 字符串 / 数组 + 环境变量", () => {
+  assert.deepEqual(extraClientDirs({ platform: "win32", env: {}, dirs: ["D:\\a"] }), ["D:\\a"])
+  assert.deepEqual(extraClientDirs({ platform: "win32", env: {}, dirs: "D:\\a;E:\\b" }), ["D:\\a", "E:\\b"])
+  assert.deepEqual(
+    extraClientDirs({ platform: "win32", env: { FLOATBOAT_IMPORT_DIRS: "D:\\a;E:\\b" }, dirs: [] }),
+    ["D:\\a", "E:\\b"],
+  )
+  assert.deepEqual(
+    extraClientDirs({ platform: "linux", env: { FLOATBOAT_IMPORT_DIRS: "/a:/b" }, dirs: [] }),
+    ["/a", "/b"],
+  )
+})
+
+test("多目录去重：同 access 只留一条，缺 key 的丢弃", () => {
+  const out = dedupeAccounts([
+    { access: "a", apiKey: "sk-1" },
+    { access: "a", apiKey: "sk-2" },
+    { access: "", apiKey: "sk-3" },
+    { access: "", apiKey: "" },
+  ])
+  assert.deepEqual(out, [
+    { access: "a", apiKey: "sk-1" },
+    { access: "", apiKey: "sk-3" },
+  ])
+})
+
+test("候选目录只保留像客户端的目录", () => {
+  const dirs = candidateDataDirs({
+    platform: "win32",
+    home: "C:\\Users\\x",
+    env: { APPDATA: "C:\\Users\\x\\AppData\\Roaming" },
+    dirs: ["D:\\backup\\Floatboat"],
+    exists: (path) => path === join("D:\\backup\\Floatboat", ".floatboat", "app.db"),
+  })
+  assert.deepEqual(dirs, ["D:\\backup\\Floatboat"])
+})
+
+test("候选目录：尾斜杠 / 大小写重复只留一条", () => {
+  const dirs = candidateDataDirs({
+    platform: "win32",
+    home: "C:\\Users\\x",
+    env: {},
+    dirs: ["D:\\backup\\Floatboat\\", "d:\\backup\\floatboat"],
+    exists: (path) => path.toLowerCase().startsWith("d:\\backup"),
+  })
+  assert.deepEqual(dirs, ["D:\\backup\\Floatboat"])
 })
 
 test("解 user_auth 的 v2 密文", () => {

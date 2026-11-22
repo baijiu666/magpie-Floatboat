@@ -10,7 +10,7 @@
 import { CHAT_TIMEOUT_MS, GATEWAY_BASE, KEY_TTL_MS, USER_AGENT } from "./config.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
 import { tokenOf } from "./auth.mjs"
-import { errorResponse, errorText, jsonResponse, timeoutSignal } from "./http.mjs"
+import { errorResponse, errorText, jsonResponse, redact, timeoutSignal } from "./http.mjs"
 
 /** uid → { key, at } */
 const keyCache = new Map()
@@ -104,9 +104,10 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     } catch (e) {
       return errorResponse(
         401,
-        `模型网关鉴权失败，且无法重取 key：${errorText(e)}`,
+        `模型网关鉴权失败，且无法重取 key：${redact(errorText(e))}`,
         "authentication_error",
         "sign_in_required",
+        { "x-magpie-sign-in": "expired" },
       )
     }
   }
@@ -115,7 +116,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     const text = await res.text().catch(() => "")
     return errorResponse(
       401,
-      `模型网关拒绝了这个 key：${text.slice(0, 200)}`,
+      `模型网关拒绝了这个 key：${redact(text.slice(0, 200))}`,
       "authentication_error",
       "sign_in_required",
       { "x-magpie-sign-in": "expired" },

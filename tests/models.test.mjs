@@ -47,6 +47,8 @@ test("provider.models 那条路径要的是 Model 形状：api / capabilities / 
   const t = staticModelTable()
   assert.equal(t["lite"].rate, 0.1)
   assert.equal(t["gpt-6-astra"].rate, 4)
+  // 2026-11-23 路由组实测 1,048,563 通过、1,048,576 被拒；用通过值当上下文
+  assert.equal(t["deepseek-v4.1-flash"].limit.context, 1024 * 1024 - 13)
 })
 
 test("识图模型：modalities 与 capabilities 两边都说 yes", () => {

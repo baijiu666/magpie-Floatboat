@@ -32,6 +32,7 @@ test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
       const sent = JSON.parse(calls[0].init.body)
       assert.equal(sent.model, "deepseek-v4.1-flash")
       assert.equal(sent.stream, true)
+      assert.match(sent.prompt_cache_key, /^fbc-[0-9a-f]{24}$/)
     },
   )
 })
@@ -91,7 +92,7 @@ test("model 不需要改写时 body 原样透传，不重新序列化", async ()
   const plugin = await FloatboatPlugin({}, {})
   const auth = { access: "tok", uid: "u3", metadata: { newapiKey: "sk-x" } }
   const loader = await plugin.auth.loader(async () => auth, {})
-  const rawBody = '{ "model": "lite",  "messages": [] }'
+  const rawBody = '{ "model": "lite" }'
   await withStubFetch(
     () => sseResponse(),
     async (calls) => {
@@ -139,6 +140,74 @@ test("401 重取后的新 key 留在内存缓存，后续请求不再重取", as
         .map((call) => call.init.headers.get("authorization"))
       assert.deepEqual(authz, ["Bearer sk-stale", "Bearer sk-fresh", "Bearer sk-fresh"])
       assert.equal(gatewayHits, 3)
+    },
+  )
+})
+
+test("客户端自带 prompt_cache_key 时不覆盖", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-cache-own", metadata: { newapiKey: "sk-x" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  await withStubFetch(
+    () => sseResponse(),
+    async (calls) => {
+      await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "lite",
+          messages: [{ role: "user", content: "hi" }],
+          prompt_cache_key: "client-own",
+        }),
+      })
+      const sent = JSON.parse(calls[0].init.body)
+      assert.equal(sent.prompt_cache_key, "client-own")
+    },
+  )
+})
+
+test("重取 key 也 401 时仍带 x-magpie-sign-in", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-key-401", metadata: { newapiKey: "sk-stale" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  await withStubFetch(
+    (url) => {
+      if (url.includes("newapi.aoe.chat")) return json({ error: { message: "bad key" } }, 401)
+      if (url.includes("/api/desktop/newapi/key")) return json({ error: { message: "expired" } }, 401)
+      return json({})
+    },
+    async () => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "lite", messages: [{ role: "user", content: "hi" }] }),
+      })
+      assert.equal(res.status, 401)
+      assert.equal(res.headers.get("x-magpie-sign-in"), "expired")
+    },
+  )
+})
+
+test("402 转成可执行的余额不足错误，不自己重试", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-402", metadata: { newapiKey: "sk-x" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  let hits = 0
+  await withStubFetch(
+    () => {
+      hits++
+      return json({ error: { message: "credits_exhausted" } }, 402)
+    },
+    async () => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "hi" }] }),
+      })
+      assert.equal(res.status, 402)
+      const body = await res.json()
+      assert.equal(body.error.code, "insufficient_quota")
+      assert.match(body.error.message, /402|余额不足/)
+      assert.match(body.error.message, /compact/)
+      assert.match(body.error.message, /上游原文/)
+      assert.equal(hits, 1)
     },
   )
 })

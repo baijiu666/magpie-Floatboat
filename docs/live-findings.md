@@ -102,3 +102,13 @@ Chromium Local State.os_crypt.encrypted_key
 - 首日 200 自动到账（`mode=automatic`，`status=granted`）；
 - 次日 300 按**注册满 24 小时**开放（不是自然日）：`endsAt` 之前 `claimable=false`；
 - `POST` 同路径、body `{}` 即可领取，**不需要 `day` 参数**（早期 `day=1|2` 的推断作废）。
+
+## 八、长会话与 prompt 缓存（2026-11-23）
+
+- 给 `/v1/chat/completions` 带 `prompt_cache_key` 后，`deepseek-v4-pro`、`gpt-6.2-sol`、
+  `gemini-4-neon`、`claude-sonnet-5.5` 均返回 200（后两者是 Pro 专属提示文本），
+  网关不会因为未知字段 400。
+- `deepseek-v4.1-flash` 当时上游 503 `upstream_busy`，没能复测；它的 context 1,048,563 来自路由组实测记录
+  （1,048,563 token 通过、1,048,576 被成员 `CodeArts` 400 拒），不是本插件探测。
+- 402 是 newapi 按 `prompt + max_tokens` 的上限成本预授权、余额不够时的拒绝；插件不再自己换号重试，
+  交给宿主轮换，并返回可执行提示（压缩会话 / 换长上下文模型 / 领积分）。

@@ -71,6 +71,9 @@ test("usage：未登录时给 error + signIn，不抛栈", async () => {
   const u = await p.auth.usage(async () => ({}), "floatboat", {})
   assert.match(u.error, /未登录/)
   assert.deepEqual(u.windows, [])
+
+  const keyOnly = await p.auth.usage(async () => ({ metadata: { newapiKey: "sk-x" } }), "floatboat", {})
+  assert.match(keyOnly.error, /只有 sk-/)
 })
 
 test("provider.models 拿到的是 Model 形状，且条数与静态表一致", async () => {

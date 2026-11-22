@@ -44,7 +44,7 @@
 | **契约** | 必须是**静态数组**（宿主 `methods(auth)` 直接 `.map()` 它，给函数会炸）；每个方法只读 `{type,label,labels,keyless,keyAsked,placeholder}`；`authorize(inputs, {signal})` 在调用时才从同一个对象上取，`inputs` 只在有 `prompts` 时传；返回值读 `{url,instructions,method,opened,callback}`；`method === "code"` 时宿主调 `callback(code, {signal})`，否则 `callback(undefined, {signal})`。 |
 | **原状** | 数组 ✓；两个 oauth 方法无 `prompts` → 我们的 `authorize()` 忽略参数 ✓；`method` 值（`auto` / `code`）✓；`opened: true`（插件自己开浏览器）✓；`placeholder` 只在 api 方法上 ✓。 |
 | **改动** | 加 `labels.en`（宿主支持多语言标签，最多 16 种）；没找到浏览器时改成**返回** `{type:"failed", error}`（契约原话：start 不了可以 say why 而不是 throw，界面上是干净的失败原因而不是堆栈）。 |
-| **现状（0.1.7）** | 「浏览器登录」+「从本机导入」（`api` + `keyless`，`authorize` 自己去读客户端 `app.db`）；多账号走 `auth.import`（一次返回多个 success，宿主批量保存）；粘贴回调链接 / accessToken 已删除。 |
+| **现状（0.1.8）** | 「浏览器登录」+「从本机导入」（`api` + `keyless`，`authorize` 自己去读客户端 `app.db`）；`auth.import` 解析 JSON/JSONL/回调链接/sk-/access|refresh，解析不出时回退读客户端；粘贴回调链接 / accessToken 已删除。 |
 | **状态** | ✅ 已修（小改） |
 
 > ⚠ 返回值里的 `close` **宿主不读**。0.1.4445 的 `authorize()` 只取
@@ -135,7 +135,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 | `status` | ✅ 保留（`provider.models` 那条路径要它，`deprecated` 会被过滤）。config 路径不归一它，不报错 |
 | `rate` | ✅ 新加。契约里 `rateOf` 认数字（`0.5`）或字符串（`"x0.03"`），**倍率胶囊**就靠它。值是客户端模型选择器上的实测倍率，不是估算 |
 | `cost` | ✅ 全 0 + `cache:{read,write}`：拿不到美元价就不编，倍率另有 `rate` |
-| `limit.context` / `limit.output` | ⚠ **插件估计值**（上游关掉了 `/v1/models`）。契约允许缺省（0 = 去模型库查），但我们的 id 不在模型库里，查不到还是 0（=未知），所以给保守估计并在源码里写明「不是上游事实」 |
+| `limit.context` / `limit.output` | ⚠ **插件估计值**（上游关掉了 `/v1/models`）。契约允许缺省（0 = 去模型库查），但我们的 id 不在模型库里，查不到还是 0（=未知），所以给保守估计并在源码里写明「不是上游事实」；`deepseek-v4.1-flash` 例外：2026-11-23 路由组实测 1,048,563 通过（1M 减 13） |
 | `modalities` | ✅ 顶层显式写，`image` 是布尔（省掉 ≠ 不支持，而是「未表态」，宿主会拿 models.dev 同名模型投票） |
 | `capabilities.input` / `.output` | ✅ 五个模态键全给布尔（Model 路径读这套） |
 | `reasoning` / `attachment` / `tool_call` | ✅ 顶层给一份（config 路径读这套），`capabilities` 里再给一份（Model 路径读 `toolcall`，无下划线） |
@@ -167,7 +167,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 | `auth.single` | 不声明 = 允许同一 provider 多账号。多开 Floatboat 账号是合理用法，没有理由锁死 |
 | `auth.options`（provider 级开关） | 没有「值得做成开关」的行为。`signInTimeoutMs` / `maxConcurrency` 走的是 magpie 的插件 options（`fn(input, options)` 第二个参数），不是 `auth.options` 那套布尔开关 |
 | 模型 `limit.context` 改成真实值 | 拿不到：网关 `/v1/models` 被上游关闭（404 `feature_not_supported`）。**不改，也不假装** |
-| `auth.import`（从文件导入账号） | 0.1.7 已实现：忽略文件内容，读取本机 Floatboat 客户端的 `app.db`，一次返回多个 success，宿主批量保存 |
+| `auth.import`（从文件导入账号） | 0.1.8 已实现：解析账号文件（JSON/JSONL/回调链接/sk-/access|refresh），解析不出凭据时回退读本机 `app.db`；支持多目录合并去重 |
 | 签到请求体形状 | 已实测（2026-11-21，新账号）：`GET` 同路径查状态，`POST` body `{}` 领取，不需要 `day` 参数；但它是**两笔一次性奖励**，所以不实现 `auth.checkin`，改为登录/续期静默领取 |
 
 ---
@@ -177,7 +177,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 ```bash
 cd D:/AI/magpie/magpie-Floatboat
 node scripts/smoke.mjs          # 装配 + 模型表 + loader 路由（不联网）
-node --test tests/*.test.mjs    # 49 项，含契约形状
+node --test tests/*.test.mjs    # 70 项，含契约形状
 ```
 
 宿主侧（装好插件、重启后）：

@@ -27,7 +27,8 @@ export const CATALOG = [
   { id: "lite", name: "Lite 模式", ratio: 0.1, context: 128 * K, output: 16 * K },
 
   // ── DeepSeek ────────────────────────────────────────────────
-  { id: "deepseek-v4.1-flash", name: "DeepSeek-v4.1-flash", ratio: 0.1, context: 128 * K, output: 32 * K },
+  // 2026-11-23 路由组实测：1,048,563 token 通过、1,048,576 被 400 拒；128K 是早期保守估计。
+  { id: "deepseek-v4.1-flash", name: "DeepSeek-v4.1-flash", ratio: 0.1, context: 1024 * K - 13, output: 32 * K },
   { id: "deepseek-v4-pro", name: "DeepSeek-v4-pro", ratio: 0.3, context: 128 * K, output: 32 * K, reasoning: true },
 
   // ── Gemini ──────────────────────────────────────────────────

@@ -20,7 +20,7 @@
 | `/v1/models` 被上游关掉 | 实测 | 404 `feature_not_supported` |
 | 积分领取的请求体 | 实测 | `GET|POST /api/v1/users/me/newapi/signup-credits/claim`；POST body `{}`，不需要 `day`（2026-11-21 新账号） |
 | 本机导入 | 实测（仅 Windows） | `%APPDATA%\floatboat\.floatboat\app.db` 是 SQLCipher；DPAPI → 主密钥 → DB key → v2 token（详见 `docs/live-findings.md`） |
-| 各模型的 context / output | 插件估计 | 网关不给目录 |
+| 各模型的 context / output | 插件估计（`deepseek-v4.1-flash` 例外：路由组实测 1M） | 网关不给目录 |
 
 改数据前先确认自己在改哪一栏 —— **别把插件常量写成厂商限制**。
 
@@ -50,7 +50,15 @@ src/gateway.mjs      sk- key 管理 + 聊天转发
 src/usage.mjs        积分 → usage 进度条
 src/signup-credits.mjs 新手积分静默领取（登录/续期检查）
 src/client-import.mjs 从本机 Floatboat 客户端导入（SQLCipher/DPAPI/Keychain）
+src/bulk-import.mjs  批量账号文件解析（JSON / JSONL / 回调 / sk- / access|refresh）
+src/cache-key.mjs    稳定的 prompt_cache_key
 ```
+
+## 文档
+
+- [docs/api-map.md](./docs/api-map.md) —— 0.6.7 接口地图（域名 / 鉴权 / 本地存储 / 端口）
+- [docs/live-findings.md](./docs/live-findings.md) —— 实测记录（含长会话 / 缓存 / 积分）
+- [docs/contract-alignment.md](./docs/contract-alignment.md) —— 与 magpie 宿主的契约对齐
 
 ## 定义完成
 

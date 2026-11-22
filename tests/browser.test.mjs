@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
-import { findBrowser } from "../src/browser-login.mjs"
+import { findBrowser, ensureStateInUrl } from "../src/browser-login.mjs"
 
 const WIN_ENV = {
   PROGRAMFILES: "C:\\Program Files",
@@ -41,4 +41,25 @@ test("findBrowser：固定路径都没有时才回退注册表", () => {
   })
   assert.equal(hit?.path, registered)
   assert.ok(lookups > 0, "固定路径落空后应查注册表")
+})
+
+test("ensureStateInUrl：缺 state 时补回，已有/非登录页不动", () => {
+  assert.equal(
+    ensureStateInUrl("https://floatboat.ai/desktop-sign-in", "abc"),
+    "https://floatboat.ai/desktop-sign-in?state=abc",
+  )
+  const kept = "https://floatboat.ai/desktop-sign-in?state=keep"
+  assert.equal(ensureStateInUrl(kept, "abc"), kept)
+  const locale = ensureStateInUrl("https://floatboat.ai/en/desktop-sign-in?lang=en", "s1")
+  const u = new URL(locale)
+  assert.equal(u.pathname, "/en/desktop-sign-in")
+  assert.equal(u.searchParams.get("lang"), "en")
+  assert.equal(u.searchParams.get("state"), "s1")
+  assert.equal(ensureStateInUrl("https://floatboat.ai/terms", "s1"), "https://floatboat.ai/terms")
+  assert.equal(ensureStateInUrl("not a url", "s1"), "not a url")
+  assert.equal(ensureStateInUrl("https://floatboat.ai/desktop-sign-in", ""), "https://floatboat.ai/desktop-sign-in")
+  assert.equal(
+    ensureStateInUrl("https://evil.example/desktop-sign-in", "s1", "https://floatboat.ai"),
+    "https://evil.example/desktop-sign-in",
+  )
 })

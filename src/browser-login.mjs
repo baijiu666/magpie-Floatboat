@@ -336,16 +336,42 @@ export function parseCallback(raw) {
   try {
     url = new URL(text)
   } catch {
-    // 有些实现会把整条链接塞进某个参数里，做一次宽松匹配
+    // 有些实现会把整条链接塞进某个参数里；只认 aoe/dsagent/floatboat.ai
+    if (!/^(aoe|dsagent):/i.test(text) && !/floatboat\.ai/i.test(text)) return null
     const m = /[?&]code=([^&#]+)/.exec(text)
     const s = /[?&]state=([^&#]+)/.exec(text)
     if (!m) return null
     return { code: decodeURIComponent(m[1]), state: s ? decodeURIComponent(s[1]) : "", url: text }
   }
+  const trusted =
+    url.protocol === "aoe:" ||
+    url.protocol === "dsagent:" ||
+    url.hostname === "floatboat.ai" ||
+    url.hostname.endsWith(".floatboat.ai")
+  if (!trusted) return null
   const code = url.searchParams.get("code")
   const state = url.searchParams.get("state")
   if (!code) return null
   return { code, state: state ?? "", url: text }
+}
+
+/**
+ * 给登录页补回 state。
+ * 只处理指定 origin 的 `/desktop-sign-in`（允许 /en 前缀）；已有 state 或不是登录页时原样返回。
+ */
+export function ensureStateInUrl(rawUrl, state, origin = "") {
+  const text = String(rawUrl ?? "")
+  if (!state) return text
+  try {
+    const url = new URL(text)
+    if (origin && url.origin !== origin) return text
+    if (!/\/desktop-sign-in\/?$/.test(url.pathname)) return url.toString()
+    if (url.searchParams.get("state")) return url.toString()
+    url.searchParams.set("state", state)
+    return url.toString()
+  } catch {
+    return text
+  }
 }
 
 /**
@@ -361,22 +387,40 @@ export function parseCallback(raw) {
 export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
 
-  const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
+  // 登录页丢了 state 时只会显示 "Missing state"；准备一条带 state 的兜底地址
+  const loginOrigin = new URL(url).origin
+  const state = new URL(url).searchParams.get("state") || ""
+  const healUrl = ensureStateInUrl(url, state, loginOrigin)
+
   const port = await freePort()
-  const child = spawn(
-    browser.path,
-    [
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${profile}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-extensions",
-      "--disable-background-networking",
-      "--disable-features=Translate,MediaRouter",
-      url,
-    ],
-    { stdio: "ignore", windowsHide: false },
-  )
+  const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
+  let child
+  try {
+    child = spawn(
+      browser.path,
+      [
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${profile}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-features=Translate,MediaRouter",
+        url,
+      ],
+      { stdio: "ignore", windowsHide: false },
+    )
+  } catch (e) {
+    try {
+      rmSync(profile, { recursive: true, force: true })
+    } catch {}
+    throw e
+  }
+
+  let spawnError = null
+  child.once("error", (error) => {
+    spawnError = error
+  })
 
   const sessions = new Map()
   const captured = []
@@ -408,30 +452,68 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const readCaptured = async (s) => {
-    // 一次 CDP 往返同时取注入钩子截到的地址和当前 location
+    // 一次 CDP 往返：钩子截到的地址 + location；只对登录页读可见文本（避免每轮强制布局）
     const r = await s
       .send("Runtime.evaluate", {
-        expression:
-          "JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h: String(location.href || '') })",
+        expression: `(() => {
+          const h = String(location.href || '')
+          const t = /desktop-sign-in/.test(h) ? String((document.body && document.body.innerText) || '').slice(0, 4000) : ''
+          return JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h, t })
+        })()`,
         returnByValue: true,
       })
       .catch(() => null)
     const raw = r?.result?.value
-    if (typeof raw !== "string") return
+    if (typeof raw !== "string") return null
     try {
-      const { c, h } = JSON.parse(raw)
+      const { c, h, t } = JSON.parse(raw)
       if (Array.isArray(c)) for (const u of c) push(u)
       if (h) push(String(h))
+      return { href: String(h || ""), text: String(t || "") }
+    } catch {
+      return null
+    }
+  }
+
+  const healedAt = new Map()
+  let healExhausted = false
+  const healIfStateLost = async (sid, session, page) => {
+    if (!page || !state) return
+    let samePage = false
+    try {
+      const pageUrl = new URL(page.href)
+      samePage = pageUrl.origin === loginOrigin && /\/desktop-sign-in\/?$/.test(pageUrl.pathname)
     } catch {}
+    if (!samePage) return
+    const missing = !/[?&]state=/.test(page.href)
+    const shown = /Missing state/i.test(page.text)
+    if (!missing && !shown) return
+    const prev = healedAt.get(sid) ?? { at: 0, count: 0 }
+    if (prev.count >= 3) {
+      healExhausted = true
+      return
+    }
+    if (Date.now() - prev.at < 2000) return
+    healedAt.set(sid, { at: Date.now(), count: prev.count + 1 })
+    await session.send("Page.navigate", { url: healUrl }).catch(() => {})
   }
 
   const deadline = Date.now() + timeoutMs
   try {
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new Error("登录已取消")
+      if (spawnError) throw new Error(`浏览器启动失败：${spawnError.message}`)
       await attachAll()
 
-      for (const s of sessions.values()) await readCaptured(s)
+      await Promise.all(
+        [...sessions].map(async ([sid, s]) => {
+          const page = await readCaptured(s)
+          await healIfStateLost(sid, s, page)
+        }),
+      )
+      if (healExhausted) {
+        throw new Error("登录页反复丢失 state，请改用「从本机导入」或重试一次浏览器登录。")
+      }
 
       for (const u of captured) {
         const parsed = parseCallback(u)
@@ -440,7 +522,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
         }
       }
 
-      await new Promise((r) => setTimeout(r, 700))
+      await new Promise((r) => setTimeout(r, 1000))
     }
     throw new Error(
       `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。` +

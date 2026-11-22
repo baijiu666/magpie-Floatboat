@@ -29,22 +29,39 @@
 //   实现了宿主就会在每个账号旁画「立即签到」，而它根本不可能反复触发。改为在登录和
 //   token 续期时静默领取（src/signup-credits.mjs）。
 
-import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE } from "./src/config.mjs"
+import { createHash } from "node:crypto"
+import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE, PROMPT_CACHE } from "./src/config.mjs"
 import { staticModelTable, resolveModelId } from "./src/models.mjs"
+import { promptCacheKey } from "./src/cache-key.mjs"
 import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
 import { importAllFromClient, importFromClient } from "./src/client-import.mjs"
+import { parseCredentialBlob, mapLimit } from "./src/bulk-import.mjs"
 import { accountLabelOf, buildSignInUrl, completeLogin, expiresAt, jwtExpiresIn, loginWithCode, newState, tokenOf, uidOf } from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser } from "./src/browser-login.mjs"
-import { errorResponse, errorText } from "./src/http.mjs"
+import { errorResponse, errorText, redact } from "./src/http.mjs"
 
 /** 本机导入的凭据 → magpie 登录结果（登录方法与 auth.import 共用） */
-async function loginFromImported(cred) {
+async function loginFromImported(cred, { signal } = {}) {
+  // 只有 sk- key：没有 access/refresh，直接入账（能聊天，不能续期/查积分）
+  if (!cred.access && !cred.refresh && cred.apiKey) {
+    const fingerprint = createHash("sha1").update(cred.apiKey).digest("hex").slice(0, 8)
+    return {
+      type: "success",
+      access: "",
+      refresh: "",
+      expires: 0,
+      accountId: `Floatboat key ${fingerprint}`,
+      uid: `key_${fingerprint}`,
+      metadata: { newapiKey: cred.apiKey },
+    }
+  }
+
   const result = await completeLogin(
     { accessToken: cred.access, refreshToken: cred.refresh, expiresIn: jwtExpiresIn(cred.access) },
-    {},
+    { signal },
   )
   if (result.type === "success" && cred.apiKey && !result.metadata.newapiKey) {
     result.metadata.newapiKey = cred.apiKey
@@ -61,6 +78,10 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
     ? Math.max(30_000, Number(options.signInTimeoutMs))
     : 5 * 60_000
   const maxConcurrency = Number.isFinite(options?.maxConcurrency) ? Number(options.maxConcurrency) : 4
+  // 额外扫描的客户端目录（多台机器 / 多份数据拷贝）；FLOATBOAT_IMPORT_DIRS 也支持
+  const importDirs = options?.importDirs ?? []
+  const failedResult = (e) => ({ type: "failed", error: errorText(e) })
+  const importConcurrency = Math.max(1, Math.min(4, maxConcurrency))
 
   return {
     // ═══ ① 声明 provider 与静态模型表 ══════════════════════════════
@@ -142,13 +163,13 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                 signal?.addEventListener?.("abort", onAbort, { once: true })
                 try {
                   const hit = await pending
-                  if (hit.state && hit.state !== state) {
+                  if (hit.state !== state) {
                     return {
                       type: "failed",
                       error: "回调里的 state 对不上（可能贴了别的窗口的链接），请重试一次",
                     }
                   }
-                  return await loginWithCode({ code: hit.code, state: hit.state || state })
+                  return await loginWithCode({ code: hit.code, state: hit.state })
                 } catch (e) {
                   return { type: "failed", error: errorText(e) }
                 } finally {
@@ -167,37 +188,71 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           keyless: true,
           label: "从本机导入",
           labels: { en: "Import from this computer" },
-          async authorize() {
+          async authorize(_inputs, { signal } = {}) {
             try {
-              return await loginFromImported(await importFromClient())
+              return await loginFromImported(await importFromClient({ dirs: importDirs }), { signal })
             } catch (e) {
-              return { type: "failed", error: errorText(e) }
+              return failedResult(e)
             }
           },
         },
       ],
 
-      // ── 多账号：magpie 的「从文件导入账号」──────────────
-      // 宿主会一次收下多个 success；文件内容不用，直接读本机客户端。
-      import: async (_texts, { signal } = {}) => {
-        try {
-          const accounts = await importAllFromClient()
-          const results = []
-          for (const cred of accounts) {
-            if (signal?.aborted) break
-            try {
-              results.push(await loginFromImported(cred))
-            } catch (e) {
-              results.push({ type: "failed", error: errorText(e) })
+      // ── 多账号：magpie 的「导入账号」──────────────
+      // 文件里有凭据就按行/JSON 批量导入；解析不出凭据（或没给文件）时退回读本机客户端。
+      import: async (texts, { signal } = {}) => {
+        const { entries, errors } = parseCredentialBlob(texts ?? [])
+        const failures = errors.slice(0, 20).map((e) => ({
+          type: "failed",
+          error: `第 ${e.line} 行：${e.reason}`,
+        }))
+
+        if (!entries.length) {
+          try {
+            const accounts = await importAllFromClient({ dirs: importDirs })
+            const results = []
+            for (const cred of accounts) {
+              if (signal?.aborted) break
+              try {
+                results.push(await loginFromImported(cred, { signal }))
+              } catch (e) {
+                results.push(failedResult(e))
+              }
             }
+            if (results.length) return results
+            return failures.length ? failures : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
+          } catch (e) {
+            return failures.length ? failures : [failedResult(e)]
           }
-          return results.length ? results : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
-        } catch (e) {
-          return [{ type: "failed", error: errorText(e) }]
         }
+
+        const results = await mapLimit(entries, importConcurrency, async (entry) => {
+          if (signal?.aborted) return { type: "failed", error: "已取消" }
+          try {
+            return entry.code
+              ? await loginWithCode({ code: entry.code, state: entry.state, signal })
+              : await loginFromImported(entry, { signal })
+          } catch (e) {
+            return failedResult(e)
+          }
+        })
+
+        const seen = new Set()
+        const unique = []
+        for (const result of results) {
+          if (result?.type === "success") {
+            const key = String(result.uid || result.accountId || "")
+            if (key && seen.has(key)) continue
+            if (key) seen.add(key)
+          }
+          unique.push(result)
+        }
+        return [...unique, ...failures]
       },
-      importFrom: "任意一个文件（插件会读取本机 Floatboat 客户端）",
-      importFroms: { en: "Any file (the plugin reads the local Floatboat client)" },
+      importFrom: "Floatboat 账号文件：JSON / 每行回调链接 / 每行 sk- key / access|refresh；或任意文件读本机客户端",
+      importFroms: {
+        en: "Accounts file: JSON / callback links / sk- keys / access|refresh; or any file to read the local client",
+      },
 
       // ═══ ③ 续期 ══════════════════════════════════════════════════
       // 契约：refresh(auth, provider)，返回要覆盖到旧账号上的字段
@@ -249,7 +304,8 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           baseURL: GATEWAY_BASE,
           // 不走 Bearer 的静态 key：sk- key 每次现取（可能被轮换）
           apiKey: "",
-          headers: { "user-agent": "Floatboat/0.6.7" },
+          // UA 由 forwardChat 统一设置；这里不再重复声明
+          headers: {},
 
           async fetch(input, init) {
             const url =
@@ -295,19 +351,27 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             }
 
             if (parsed) {
+              let changed = false
               const model = resolveModelId(parsed.model)
-              // 只有真的改了 model 才重新序列化；没改就保留宿主原始 body
               if (parsed.model !== model) {
                 parsed.model = model
-                body = JSON.stringify(parsed)
+                changed = true
               }
+              if (PROMPT_CACHE) {
+                const key = promptCacheKey(parsed)
+                if (key) {
+                  parsed.prompt_cache_key = key
+                  changed = true
+                }
+              }
+              if (changed) body = JSON.stringify(parsed)
             }
 
             const auth = await getAuth()
             const headers = new Headers(init?.headers ?? req?.headers ?? {})
 
             try {
-              return await forwardChat({
+              const response = await forwardChat({
                 path: "/chat/completions",
                 method: "POST",
                 body,
@@ -316,6 +380,22 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                 getAuth,
                 signal: init?.signal ?? req?.signal,
               })
+
+              if (response.status === 402) {
+                const upstream = redact(await response.text().catch(() => "")).trim()
+                const chars = typeof body === "string" ? body.length : 0
+                const approxTokens = Math.ceil(chars / 1.15)
+                return errorResponse(
+                  402,
+                  `Floatboat 账号余额不足（402 credits_exhausted）。这次请求 ${chars} 字符 ≈ ${approxTokens} token；` +
+                    "上游按 prompt + max_tokens 预扣积分，当前账号不够。可以先 /compact 压缩会话、" +
+                    "换一个余额更多的账号，或重新登录/等下次续期自动领取。" +
+                    (upstream ? ` 上游原文：${upstream.slice(0, 200)}` : ""),
+                  "insufficient_quota_error",
+                  "insufficient_quota",
+                )
+              }
+              return response
             } catch (e) {
               const status = e?.status || 502
               return errorResponse(
@@ -335,6 +415,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       async usage(getAuth, _provider, opts = {}) {
         const auth = await getAuth()
         const token = tokenOf(auth)
+        if (!token && auth?.metadata?.newapiKey) return usageError("该账号只有 sk- key，无法查询积分")
         if (!token) return usageError("Floatboat 未登录")
 
         try {
