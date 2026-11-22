@@ -17,11 +17,6 @@ const LEVEL_LABEL = {
   max: "Max",
 }
 
-/** 千分位（只用于展示文本，不参与任何计算） */
-function fmt(n) {
-  return Number(n).toLocaleString("en-US")
-}
-
 /**
  * @param {Awaited<ReturnType<import("./desktop-api.mjs").fetchUser>>} user
  * @param {{accountId?: string}} [o]

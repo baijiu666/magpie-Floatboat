@@ -11,17 +11,29 @@
 //   2. 到点后：定时器自动刷新 token 并打领取接口，用户完全不用管
 
 import { WEB_BASE } from "./config.mjs"
-import { apiFetch } from "./http.mjs"
-import { getSignupCreditClaimStatus } from "./desktop-api.mjs"
+import { apiFetch, numberOrNull } from "./http.mjs"
+import { getSignupCreditClaimStatus, refreshTokens, unwrap } from "./desktop-api.mjs"
 
 const CLAIM_PATH = "/api/v1/users/me/newapi/signup-credits/claim"
+const NO_DAILY = "Floatboat 没有每日签到（新手两笔已领完）"
+const EXPIRED = "Floatboat 登录已过期，请重新登录"
+const ALREADY = /already|claimed|已领取|重复/i
+
+/** Node 的 setTimeout 上限约 24.8 天，超过会溢出成立即触发 */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
 
 /** uid → { timeoutId, endsAtMs }（避免同一账号重复调度） */
 const scheduled = new Map()
 
-function numberOrNull(v) {
-  const n = typeof v === "string" ? Number(v) : v
-  return typeof n === "number" && Number.isFinite(n) ? n : null
+/** 把领取/查询错误归一到契约六值（already / 401 / 404 各有明确落点） */
+function failureOutcome(e, { notFoundInactive = false } = {}) {
+  const msg = String(e?.message ?? e)
+  if (ALREADY.test(msg)) return { outcome: "inactive", message: NO_DAILY }
+  if (e?.status === 401) return { outcome: "failed", message: EXPIRED, signIn: "expired" }
+  if (notFoundInactive && e?.status === 404) {
+    return { outcome: "inactive", message: "该账号没有新手积分领取接口" }
+  }
+  return { outcome: "failed", message: msg }
 }
 
 /** 直接打领取接口 */
@@ -35,6 +47,21 @@ async function postClaim(accessToken, signal) {
   })
 }
 
+/** 领取成功：余额取上游给的，拿不到就退回调用方给的 amount，不编 0 */
+function claimedOutcome(raw, fallbackCredit) {
+  const body = unwrap(raw)
+  const credit =
+    numberOrNull(body?.creditBalance?.remainingCredits) ??
+    numberOrNull(body?.creditsAmount) ??
+    numberOrNull(body?.amount) ??
+    fallbackCredit
+  return {
+    outcome: "claimed",
+    ...(credit !== null ? { credit } : {}),
+    message: credit !== null ? `领取成功，当前余额 ${credit} 积分` : "领取成功",
+  }
+}
+
 /**
  * 到点自动领取：调度一个定时器到 endsAt，刷新 token 后打领取接口。
  * 已调度过同账号同时间就不再重复。
@@ -46,26 +73,20 @@ function scheduleAutoClaim({ accessToken, refreshToken, uid, endsAt, log }) {
   const prev = scheduled.get(key)
   if (prev && prev.endsAtMs === endsAtMs) return true // 已经排上了
 
-  if (prev?.timeoutId) clearTimeout(prev.timeoutId)
   const delay = Math.max(0, endsAtMs - Date.now()) + 2000 // 到点后 +2s 缓冲
-  // Node 的 setTimeout 最长约 24.8 天，这里都在一天内，没问题
+  if (delay > MAX_TIMEOUT_MS) return false // 超出 setTimeout 范围：交给下次 checkin
+
+  if (prev?.timeoutId) clearTimeout(prev.timeoutId)
   const timeoutId = setTimeout(async () => {
     scheduled.delete(key)
     try {
       let token = accessToken
       if (refreshToken) {
-        try {
-          const r = await apiFetch(`${WEB_BASE}/api/desktop/auth/refresh`, {
-            method: "POST",
-            json: { refresh_token: refreshToken },
-            retries: 1,
-          })
-          const d = r?.data ?? r
-          if (d?.access_token) token = d.access_token
-        } catch {}
+        // 复用 desktop-api 的 refreshTokens，不再内联一份 POST + 解析
+        const fresh = await refreshTokens({ refreshToken }).catch(() => null)
+        if (fresh?.accessToken) token = fresh.accessToken
       }
-      const res = await postClaim(token)
-      const body = res?.data ?? res
+      const body = unwrap(await postClaim(token))
       log?.(`[floatboat] 次日奖励自动领取：${JSON.stringify(body).slice(0, 120)}`)
     } catch (e) {
       log?.(`[floatboat] 次日奖励自动领取失败：${String(e?.message ?? e)}`)
@@ -90,76 +111,39 @@ export async function claimSignupCredits(accessToken, { signal, refreshToken, ui
   try {
     status = await getSignupCreditClaimStatus(accessToken, { signal })
   } catch (e) {
-    const msg = String(e?.message ?? e)
-    // 业务层报「已经领过」也算 inactive（不是登录过期）
-    if (/already|claimed|已领取|重复/i.test(msg)) {
-      return { outcome: "inactive", message: "Floatboat 没有每日签到（新手两笔已领完）" }
-    }
-    // 状态查询就 401：登录已过期，直接失败，不再打第二次（契约：401 不再往下试）
-    if (e?.status === 401) {
-      return { outcome: "failed", message: "Floatboat 登录已过期，请重新登录", signIn: "expired" }
-    }
-    status = null // 状态接口其它错误时退化为直接打领取接口
+    // 「已经领过」和 401 都有明确结论；其它错误退化为直接打领取接口
+    if (ALREADY.test(String(e?.message ?? e)) || e?.status === 401) return failureOutcome(e)
+    status = null
   }
 
   // 可领 → 立即领取
   if (status?.claimable) {
     try {
-      const raw = await postClaim(accessToken, signal)
-      const body = raw?.data ?? raw
-      const credit = numberOrNull(body?.creditBalance?.remainingCredits) ?? status.amount
-      return {
-        outcome: "claimed",
-        ...(credit !== null ? { credit } : {}),
-        message: credit !== null ? `领取成功，当前余额 ${credit} 积分` : "领取成功",
-      }
+      return claimedOutcome(await postClaim(accessToken, signal), status.amount)
     } catch (e) {
-      const msg = String(e?.message ?? e)
-      if (/already|claimed|已领取|重复/i.test(msg)) {
-        return { outcome: "inactive", message: "Floatboat 没有每日签到（新手两笔已领完）" }
-      }
-      if (e?.status === 401) return { outcome: "failed", message: "Floatboat 登录已过期", signIn: "expired" }
-      return { outcome: "failed", message: msg }
+      return failureOutcome(e)
     }
   }
 
   // 不可领但有 endsAt（次日可领时间）→ 调度到点自动领取
-  if (status?.endsAt) {
-    const ok = scheduleAutoClaim({ accessToken, refreshToken, uid, endsAt: status.endsAt, log })
-    if (ok) {
-      const when = new Date(status.endsAt).toLocaleString("zh-CN", { hour12: false })
-      return {
-        outcome: "inactive",
-        message: `次日 300 积分将于 ${when} 自动领取（注册满 24 小时开放，无需手动操作）`,
-      }
+  if (status?.endsAt && scheduleAutoClaim({ accessToken, refreshToken, uid, endsAt: status.endsAt, log })) {
+    const when = new Date(status.endsAt).toLocaleString("zh-CN", { hour12: false })
+    return {
+      outcome: "inactive",
+      message: `次日 300 积分将于 ${when} 自动领取（注册满 24 小时开放，无需手动操作）`,
     }
   }
 
   // 状态不可用或没有 endsAt：直接打一次领取接口兜底
   try {
     const raw = await postClaim(accessToken, signal)
-    const body = raw?.data ?? raw
+    const body = unwrap(raw)
     if (body?.enqueued === true || body?.delivered === true || body?.claimed === true) {
-      const credit =
-        numberOrNull(body?.creditBalance?.remainingCredits) ??
-        numberOrNull(body?.creditsAmount) ??
-        numberOrNull(body?.amount)
-      return { outcome: "claimed", ...(credit !== null ? { credit } : {}), message: "领取成功" }
+      return claimedOutcome(raw)
     }
-    if (body?.reason === "already_processed") {
-      return { outcome: "inactive", message: "Floatboat 没有每日签到（新手两笔已领完）" }
-    }
+    if (body?.reason === "already_processed") return { outcome: "inactive", message: NO_DAILY }
     return { outcome: "inactive", message: String(body?.reason || "当前没有可领取的积分") }
   } catch (e) {
-    const msg = String(e?.message ?? e)
-    if (/already|claimed|已领取|重复/i.test(msg)) {
-      return { outcome: "inactive", message: "Floatboat 没有每日签到（新手两笔已领完）" }
-    }
-    if (e?.status === 404) return { outcome: "inactive", message: "该账号没有新手积分领取接口" }
-    if (e?.status === 401) return { outcome: "failed", message: "Floatboat 登录已过期", signIn: "expired" }
-    return { outcome: "failed", message: msg }
+    return failureOutcome(e, { notFoundInactive: true })
   }
 }
-
-/** 给测试用 */
-export const _internal = { scheduled, scheduleAutoClaim }

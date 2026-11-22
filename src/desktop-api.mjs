@@ -4,14 +4,14 @@
 //   POST /api/desktop/auth/exchange   {code, state, deviceId, codeVerifier?} → {access_token, refresh_token, expires_in, refresh_expires_in}
 //   POST /api/desktop/auth/refresh    {refresh_token}                        → 同上
 //   GET  /api/desktop/user/me                                               → 用户 + 积分余额
-//   GET  /api/desktop/newapi/key                                            → {api_key}
+//   POST /api/desktop/newapi/key                                            → {api_key}（GET 会 405）
 //   GET  /api/desktop/features/entitlements                                 → 会员权益
-//   POST /api/v1/users/me/newapi/signup-credits/claim                       → 领取首日/次日积分
+//   GET|POST /api/v1/users/me/newapi/signup-credits/claim                   → 查询/领取首日、次日积分
 //
 // ⚠ 响应外层包裹各接口不统一（有的直接给对象，有的套 data / user），一律用 unwrap 归一。
 
 import { WEB_BASE } from "./config.mjs"
-import { ApiError, apiFetch, deepFind } from "./http.mjs"
+import { ApiError, apiFetch, deepFind, numberOrNull } from "./http.mjs"
 
 /** 剥掉 {code,message,data} / {success,data} 这类外层 */
 export function unwrap(body) {
@@ -31,11 +31,10 @@ function tokensOf(raw) {
   const accessToken = body?.access_token ?? body?.accessToken
   const refreshToken = body?.refresh_token ?? body?.refreshToken
   const expiresIn = Number(body?.expires_in ?? body?.expiresIn ?? 0)
-  const refreshExpiresIn = Number(body?.refresh_expires_in ?? body?.refreshExpiresIn ?? 0)
   if (!accessToken || !refreshToken) {
     throw new ApiError(502, "bad_response", "上游 token 响应无效（缺 access_token / refresh_token）", raw)
   }
-  return { accessToken, refreshToken, expiresIn, refreshExpiresIn }
+  return { accessToken, refreshToken, expiresIn }
 }
 
 /** 授权码换 token */
@@ -77,7 +76,6 @@ export async function fetchUser(accessToken, { signal } = {}) {
   const id = String(user?.id ?? user?.userId ?? "").trim()
   const email = typeof user?.email === "string" ? user.email : ""
   const name = typeof user?.name === "string" ? user.name : typeof user?.nickname === "string" ? user.nickname : ""
-  const image = typeof user?.image === "string" ? user.image : ""
 
   const creditsObj = body?.credits ?? deepFind(body, "credits") ?? null
   const billing = body?.billing ?? deepFind(body, "billing") ?? null
@@ -86,15 +84,9 @@ export async function fetchUser(accessToken, { signal } = {}) {
     id,
     email,
     name,
-    image,
-    isAdmin: user?.isAdmin === true,
     credits: numberOrNull(creditsObj?.remainingCredits),
-    creditsState: typeof creditsObj?.state === "string" ? creditsObj.state : null,
-    creditsRefreshedAt: typeof creditsObj?.refreshedAt === "string" ? creditsObj.refreshedAt : null,
     hasActiveSubscription: billing?.hasActiveSubscription === true,
     membershipLevel: typeof billing?.membershipLevel === "string" ? billing.membershipLevel : null,
-    canUseUnlimitedMode: body?.canUseUnlimitedMode === true || creditsObj?.canUseUnlimitedMode === true,
-    raw,
   }
 }
 
@@ -123,21 +115,6 @@ function extractApiKey(raw) {
   return null
 }
 
-function numberOrNull(v) {
-  const n = typeof v === "string" ? Number(v) : v
-  return typeof n === "number" && Number.isFinite(n) ? n : null
-}
-
-/** 会员权益（失败不影响主流程） */
-export async function fetchEntitlements(accessToken, { signal } = {}) {
-  try {
-    const raw = await apiFetch(`${WEB_BASE}/api/desktop/features/entitlements`, { token: accessToken, signal })
-    return unwrap(raw)
-  } catch {
-    return null
-  }
-}
-
 /**
  * 查询新手奖励领取状态（GET 与领取同路径）。
  *
@@ -148,21 +125,16 @@ export async function fetchEntitlements(accessToken, { signal } = {}) {
  *   · endsAt           → 下一步（次日 300）的可领时间（注册满 24h，不是按自然日）
  */
 export async function getSignupCreditClaimStatus(accessToken, { signal } = {}) {
-  const raw = await apiFetch(`${WEB_BASE}/api/v1/users/me/newapi/signup-credits/claim`, {
-    token: accessToken,
-    signal,
-  })
-  const body = unwrap(raw)
+  const body = unwrap(
+    await apiFetch(`${WEB_BASE}/api/v1/users/me/newapi/signup-credits/claim`, {
+      token: accessToken,
+      signal,
+    }),
+  )
+  // 只取领取决策要用的三个字段；其余（stepKey/status/mode/title…）插件不消费。
   return {
-    stepKey: typeof body?.stepKey === "string" ? body.stepKey : null,
-    status: typeof body?.status === "string" ? body.status : null,
     claimable: body?.claimable === true,
-    amount: typeof body?.amount === "number" ? body.amount : null,
-    mode: typeof body?.mode === "string" ? body.mode : null,
-    startsAt: typeof body?.startsAt === "string" ? body.startsAt : null,
+    amount: numberOrNull(body?.amount),
     endsAt: typeof body?.endsAt === "string" ? body.endsAt : null,
-    title: typeof body?.title === "string" ? body.title : null,
-    message: typeof body?.message === "string" ? body.message : null,
-    raw,
   }
 }

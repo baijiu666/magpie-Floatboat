@@ -81,14 +81,21 @@ magpie ──► 插件 ──► newapi.aoe.chat/v1/chat/completions   （模�
 ## 积分 / 签到
 
 界面里那个「首日积分已到账 200 积分，明天可领取 300 积分」是**新手两笔奖励**，
-不是每天刷新的签到。插件把 `auth.checkin` 指到
-`POST /api/v1/users/me/newapi/signup-credits/claim`，按 `day=1 → day=2` 依次尝试。
+不是每天刷新的签到。实测（2026-11-21，新账号）：
 
-⚠ **这条的请求体形状没有实机抓包**：客户端里只有
-`claimSignupCreditDayTwo` / `getSignupCreditClaimStatus` 两个方法名，
-`day` 是最合理的推断。所以这里刻意不假装成功 —— 猜错时用户看到的是上游原话，
-`outcome` 会按 magpie 的契约六值老实返回 `claimed` / `done` / `inactive` / `failed`
-（不能随手编 `success` —— 宿主只认那六个，别的会被改写成失败）。
+- `GET  /api/v1/users/me/newapi/signup-credits/claim` → `{claimable, amount, endsAt, …}`
+- `POST` 同路径，**body `{}`**（不需要 `day` 参数）；返回已领状态/余额
+
+插件的行为：
+
+1. 先查状态，`claimable: true` 就立即领；
+2. 不可领但给了 `endsAt`，就按 `endsAt` 调度定时器，到点自动刷新 token 领取
+   （注册满 24 小时开放，不是自然日），用户不用手动点；
+3. 上游说「已经领过」或端点下线 → `inactive`，界面隐藏签到入口；
+4. 401 / 真失败 → `failed`。
+
+`outcome` 只用 magpie 契约的六值（`claimed` / `done` / `ineligible` / `inactive` /
+`captcha` / `failed`），不编 `success`；内部调试字段 `raw` 不会漏出去。
 
 额度卡片用的是**钱包型**窗口（`balance` + 单位「积分」，不给 `used`），不硬凑百分比，
 不会出现一条永远 100% 的假进度条；上游没回余额时给一条「上游没有返回余额」的
@@ -148,7 +155,7 @@ cp -r index.mjs src package.json registry-entry.json README.md "$DST"/
 
 ```bash
 node scripts/smoke.mjs          # 不联网：装配 / 模型表 / loader 路由
-node --test tests/*.test.mjs    # 32 项：契约形状 + 网关 + 额度 + 签到
+node --test tests/*.test.mjs    # 36 项：契约形状 + 网关 + 额度 + 签到 + 浏览器探测
 node scripts/live-auth-paths.mjs # 联网：用假 token 验证「登录过期」降级路径
 ```
 

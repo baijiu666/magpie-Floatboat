@@ -1,12 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { allModelIds, findModel, modelSupportsVision, resolveModelId, staticModelTable } from "../src/models.mjs"
+import { CATALOG, resolveModelId, staticModelTable } from "../src/models.mjs"
 
 const MODALITIES = ["text", "image", "audio", "video", "pdf"]
 
 test("目录里的模型都能拿到条目，且五个模态键都是布尔", () => {
   const table = staticModelTable()
-  const ids = allModelIds()
+  const ids = CATALOG.map((m) => m.id)
   assert.ok(ids.length >= 13)
   for (const id of ids) {
     const m = table[id]
@@ -61,13 +61,14 @@ test("别名收敛到上游 id", () => {
   assert.equal(resolveModelId("deepseek-flash"), "deepseek-v4.1-flash")
   assert.equal(resolveModelId("auto"), "lite")
   assert.equal(resolveModelId("Gemini-4-Argon"), "Gemini-4-Argon") // 只在查表时大小写不敏感
-  assert.equal(findModel("GEMINI-4-ARGON")?.id, "gemini-4-argon")
+  assert.equal(staticModelTable()["gemini-4-argon"].id, "gemini-4-argon")
   assert.equal(resolveModelId(undefined), "lite")
 })
 
 test("识图能力按家族给", () => {
-  assert.equal(modelSupportsVision("gemini-4-neon"), true)
-  assert.equal(modelSupportsVision("claude-sonnet-5.5"), true)
-  assert.equal(modelSupportsVision("deepseek-v4-pro"), false)
-  assert.equal(modelSupportsVision("lite"), false)
+  const t = staticModelTable()
+  assert.equal(t["gemini-4-neon"].capabilities.input.image, true)
+  assert.equal(t["claude-sonnet-5.5"].capabilities.input.image, true)
+  assert.equal(t["deepseek-v4-pro"].capabilities.input.image, false)
+  assert.equal(t["lite"].capabilities.input.image, false)
 })

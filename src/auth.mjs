@@ -18,6 +18,11 @@ export function buildSignInUrl(state) {
   return url.toString()
 }
 
+/** 会话里的 access token：api 类型登录只有 key，没有 access */
+export function tokenOf(auth) {
+  return String(auth?.access || auth?.key || "").trim()
+}
+
 /** 新的 state（uuid，和桌面端一致） */
 export function newState() {
   return randomUUID()
@@ -34,10 +39,10 @@ export function accountLabelOf(user) {
 
 /**
  * 用 token 补齐账号信息 + newapi key，拼成 magpie 的登录成功结果。
- * @param {{accessToken:string, refreshToken:string, expiresIn:number, refreshExpiresIn:number}} tokens
- * @param {{deviceId?:string, signal?:AbortSignal}} [o]
+ * @param {{accessToken:string, refreshToken:string, expiresIn:number}} tokens
+ * @param {{signal?:AbortSignal}} [o]
  */
-export async function completeLogin(tokens, { deviceId, signal } = {}) {
+async function completeLogin(tokens, { signal } = {}) {
   const user = await fetchUser(tokens.accessToken, { signal }).catch(() => null)
 
   let newapiKey = ""
@@ -61,14 +66,8 @@ export async function completeLogin(tokens, { deviceId, signal } = {}) {
     accountId: accountLabelOf(user),
     uid,
     metadata: {
-      deviceId: deviceId || newDeviceId(),
+      // 只存插件真正会读回的那一个字段（gateway.mjs 的 keyFromAuth）
       newapiKey,
-      email: user?.email || "",
-      membershipLevel: user?.membershipLevel || "",
-      hasActiveSubscription: user?.hasActiveSubscription === true,
-      credits: typeof user?.credits === "number" ? user.credits : null,
-      refreshExpires:
-        tokens.refreshExpiresIn > 0 ? Date.now() + tokens.refreshExpiresIn * 1000 : 0,
     },
   }
 }
@@ -76,5 +75,5 @@ export async function completeLogin(tokens, { deviceId, signal } = {}) {
 /** 用 code/state 完成一次登录 */
 export async function loginWithCode({ code, state, deviceId, signal }) {
   const tokens = await exchangeCode({ code, state, deviceId: deviceId || newDeviceId(), signal })
-  return completeLogin(tokens, { deviceId, signal })
+  return completeLogin(tokens, { signal })
 }

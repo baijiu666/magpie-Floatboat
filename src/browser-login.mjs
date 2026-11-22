@@ -35,9 +35,15 @@ const WIN_EXES = [
   "msedge.exe",
 ]
 
+/** 注册表查询结果缓存：一次登录里 findBrowser 只查一遍，不在每次点击时重跑 reg.exe */
+const registryCache = new Map()
+
 /** Windows 注册表 App Paths 查浏览器；查不到返回空串 */
-export function registryAppPath(exe) {
+function registryAppPath(exe) {
   if (process.platform !== "win32") return ""
+  if (registryCache.has(exe)) return registryCache.get(exe)
+
+  let found = ""
   for (const root of ["HKCU", "HKLM"]) {
     for (const tail of [
       `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\${exe}`,
@@ -47,15 +53,20 @@ export function registryAppPath(exe) {
         const out = execFileSync("reg", ["query", `${root}\${tail}`, "/ve"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] })
         const line = out.split("\n").find((l) => /REG_SZ/i.test(l))
         const path = line?.split("REG_SZ")[1]?.trim()
-        if (path && existsSync(path)) return path
+        if (path && existsSync(path)) {
+          found = path
+          break
+        }
       } catch {}
     }
+    if (found) break
   }
-  return ""
+  registryCache.set(exe, found)
+  return found
 }
 
 /** 候选浏览器（按优先级） */
-export function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath } = {}) {
+function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath } = {}) {
   const local = env.LOCALAPPDATA || ""
   const roaming = env.APPDATA || ""
   const pf = env.PROGRAMFILES || ""
@@ -125,6 +136,12 @@ function dedupe(list) {
 
 /** 第一个真实存在的候选；没有返回 null */
 export function findBrowser({ platform = process.platform, env = process.env, exists = existsSync, lookup = registryAppPath } = {}) {
+  // 快路径：常见安装路径，纯 existsSync，不 spawn reg.exe。
+  const known = browserCandidates({ platform, env, lookup: () => "" }).find((b) => exists(b.path))
+  if (known || platform !== "win32") return known ?? null
+
+  // 慢路径：固定路径都没有才查注册表（覆盖非标准安装目录）。
+  // 代价是偶发情况下注册表里的 Chrome 会输给路径里的 Edge —— 任何一个都能登录，可接受。
   return browserCandidates({ platform, env, lookup }).find((b) => exists(b.path)) ?? null
 }
 
@@ -398,18 +415,21 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const readCaptured = async (s) => {
+    // 一次 CDP 往返同时取注入钩子截到的地址和当前 location
     const r = await s
       .send("Runtime.evaluate", {
-        expression: "(window.__magpieFloatboatCaptured || []).slice(-10)",
+        expression:
+          "JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h: String(location.href || '') })",
         returnByValue: true,
       })
       .catch(() => null)
-    const list = r?.result?.value
-    if (Array.isArray(list)) for (const u of list) push(u)
-    const href = await s
-      .send("Runtime.evaluate", { expression: "String(location.href || '')", returnByValue: true })
-      .catch(() => null)
-    if (href?.result?.value) push(String(href.result.value))
+    const raw = r?.result?.value
+    if (typeof raw !== "string") return
+    try {
+      const { c, h } = JSON.parse(raw)
+      if (Array.isArray(c)) for (const u of c) push(u)
+      if (h) push(String(h))
+    } catch {}
   }
 
   const deadline = Date.now() + timeoutMs

@@ -1,18 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { claimSignupCredits } from "../src/checkin.mjs"
-
-/** 拦掉真实网络 */
-function withStubFetch(handler, fn) {
-  const original = globalThis.fetch
-  globalThis.fetch = async (url, init) => handler(String(url), init)
-  return Promise.resolve(fn()).finally(() => {
-    globalThis.fetch = original
-  })
-}
-
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+import { json, withStubFetch } from "./helpers.mjs"
 
 test("领到了 → claimed + credit（契约六值之一）", async () => {
   await withStubFetch(

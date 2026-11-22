@@ -15,7 +15,7 @@
 // 不注入任何官方系统提示词 —— 网关只做模型转发，system 是宿主自己写的那一份。
 //
 // ═══════════════════════════════════════════════════════════════════════
-// 钩子清单（magpie 的六个 + provider + chat.headers）
+// 钩子清单（7 个实现 + 1 个故意不实现）
 // ═══════════════════════════════════════════════════════════════════════
 //   ① config         声明 provider 与静态模型表
 //   ② auth.methods   浏览器登录 / 粘贴回调 / 粘贴 token
@@ -26,20 +26,15 @@
 //   ⑦ provider.models 每账号的模型目录
 //   （⑧ chat.headers 不实现：没有头要加，声明了只会让宿主每请求多跑一遍 infoOf）
 
-import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE, CHAT_TIMEOUT_MS } from "./src/config.mjs"
-import { staticModelTable, providerModelTable, resolveModelId } from "./src/models.mjs"
+import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE } from "./src/config.mjs"
+import { staticModelTable, resolveModelId } from "./src/models.mjs"
 import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/checkin.mjs"
-import { accountLabelOf, buildSignInUrl, completeLogin, loginWithCode, newState } from "./src/auth.mjs"
+import { accountLabelOf, buildSignInUrl, loginWithCode, newState, tokenOf } from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser, parseCallback } from "./src/browser-login.mjs"
-import { newDeviceId } from "./src/desktop-api.mjs"
-
-/** 会话里的 access token：api 类型登录只有 key，没有 access */
-function tokenOf(auth) {
-  return String(auth?.access || auth?.key || "").trim()
-}
+import { errorResponse } from "./src/http.mjs"
 
 /** uid 兜底（没有账号 id 时用 token 尾巴区分账号） */
 function uidOf(auth) {
@@ -229,8 +224,6 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             metadata: {
               ...(auth?.metadata || {}),
               ...(newapiKey ? { newapiKey } : {}),
-              ...(user?.email ? { email: user.email } : {}),
-              ...(user?.membershipLevel ? { membershipLevel: user.membershipLevel } : {}),
             },
           }
         } catch {
@@ -264,19 +257,15 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             const tail = path.replace(/^.*?\/v1(?=\/)/, "")
 
             if (method === "GET" && /\/models\/?$/.test(tail)) {
-              return modelsResponse(providerModelTable())
+              return modelsResponse(staticModelTable())
             }
 
             if (!(method === "POST" && /\/chat\/completions\/?$/.test(tail))) {
-              return new Response(
-                JSON.stringify({
-                  error: {
-                    message: `该端点没有实现：${method} ${url}。本插件只提供 /chat/completions 与 /models。`,
-                    type: "invalid_request_error",
-                    code: "not_implemented",
-                  },
-                }),
-                { status: 501, headers: { "content-type": "application/json" } },
+              return errorResponse(
+                501,
+                `该端点没有实现：${method} ${url}。本插件只提供 /chat/completions 与 /models。`,
+                "invalid_request_error",
+                "not_implemented",
               )
             }
 
@@ -291,19 +280,17 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               try {
                 parsed = JSON.parse(body)
               } catch {
-                return new Response(
-                  JSON.stringify({
-                    error: { message: "请求体不是合法 JSON", type: "invalid_request_error", code: "invalid_json" },
-                  }),
-                  { status: 400, headers: { "content-type": "application/json" } },
-                )
+                return errorResponse(400, "请求体不是合法 JSON", "invalid_request_error", "invalid_json")
               }
             }
 
             if (parsed) {
               const model = resolveModelId(parsed.model)
-              if (parsed.model !== model) parsed.model = model
-              body = JSON.stringify(parsed)
+              // 只有真的改了 model 才重新序列化；没改就保留宿主原始 body
+              if (parsed.model !== model) {
+                parsed.model = model
+                body = JSON.stringify(parsed)
+              }
             }
 
             const auth = await getAuth()
@@ -321,17 +308,12 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               })
             } catch (e) {
               const status = e?.status || 502
-              const headers2 = { "content-type": "application/json" }
-              if (status === 401) headers2["x-magpie-sign-in"] = "expired"
-              return new Response(
-                JSON.stringify({
-                  error: {
-                    message: String(e?.message ?? e),
-                    type: status === 401 ? "authentication_error" : "upstream_error",
-                    code: e?.code || "upstream_error",
-                  },
-                }),
-                { status, headers: headers2 },
+              return errorResponse(
+                status,
+                String(e?.message ?? e),
+                status === 401 ? "authentication_error" : "upstream_error",
+                e?.code || "upstream_error",
+                status === 401 ? { "x-magpie-sign-in": "expired" } : {},
               )
             }
           },
@@ -389,7 +371,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       async models(_given, _ctx = {}) {
         // 网关关掉了 /v1/models（实测 404 feature_not_supported），
         // 目录只在插件里；永远不要返回空表。
-        return providerModelTable()
+        return staticModelTable()
       },
     },
 
@@ -398,12 +380,3 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
     // 而网关不认 magpie 的会话头，我们没有任何头要加，实现了就是纯白跑。
   }
 }
-
-/** 给测试用的内部工具（不参与钩子导出） */
-export const _internal = Object.freeze({
-  tokenOf,
-  uidOf,
-  CHAT_TIMEOUT_MS,
-  newDeviceId,
-  completeLogin,
-})

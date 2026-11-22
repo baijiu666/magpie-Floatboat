@@ -19,14 +19,8 @@ export const WEB_BASE = "https://floatboat.ai"
 /** 模型网关（New API）。magpie 走 OpenAI 兼容协议，所以 baseURL 带 /v1 */
 export const GATEWAY_BASE = "https://newapi.aoe.chat/v1"
 
-/** 网关根，用来拼 Anthropic 协议的地址（插件不主动用，留着给宿主/调试） */
-export const GATEWAY_ORIGIN = "https://newapi.aoe.chat"
-
 /** 网页登录入口；真正要带 ?state=<uuid> */
 export const SIGN_IN_PATH = "/desktop-sign-in"
-
-/** 桌面端登录完成后回跳的自定义协议 */
-export const DEEP_LINK_SCHEME = "aoe"
 
 /** ai-sdk 的 provider 包名 */
 export const SDK = "@ai-sdk/openai-compatible"

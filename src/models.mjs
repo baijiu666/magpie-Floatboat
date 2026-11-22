@@ -47,8 +47,6 @@ export const CATALOG = [
   { id: "claude-sonnet-5.5", name: "Claude-sonnet-5.5", ratio: 0.8, vendor: "anthropic", context: 200 * K, output: 64 * K, vision: true, access: "pro" },
 ]
 
-const BY_ID = new Map(CATALOG.map((m) => [m.id.toLowerCase(), m]))
-
 /** 别名：客户端里也出现过这些名字（bundle 常量 / 旧版本缓存），统一收敛到上面的 id */
 const ALIASES = new Map([
   ["deepseek-v4-flash", "deepseek-v4.1-flash"],
@@ -62,12 +60,6 @@ export function resolveModelId(raw) {
   const key = String(raw ?? "").trim()
   if (!key) return "lite"
   return ALIASES.get(key.toLowerCase()) ?? key
-}
-
-/** 这条模型是不是目录里的（用于判断要不要补能力信息） */
-export function findModel(raw) {
-  const id = resolveModelId(raw).toLowerCase()
-  return BY_ID.get(id) ?? null
 }
 
 /**
@@ -132,19 +124,4 @@ export function staticModelTable() {
   const out = {}
   for (const m of CATALOG) out[m.id] = toModelEntry(m)
   return out
-}
-
-/** provider.models 钩子用的表 */
-export function providerModelTable() {
-  return staticModelTable()
-}
-
-/** 所有上游 id */
-export function allModelIds() {
-  return CATALOG.map((m) => m.id)
-}
-
-/** 模型是否支持图片输入（宿主会根据它决定要不要塞附件） */
-export function modelSupportsVision(raw) {
-  return findModel(raw)?.vision === true
 }

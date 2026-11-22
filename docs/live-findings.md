@@ -79,3 +79,26 @@ Chromium Local State.os_crypt.encrypted_key
    这是上游针对非官方客户端注入的文本，插件不剥离（保持响应真实），在此说明。
 2. **access_token 只有 15 分钟**（refresh 返回 `expires_in=900`）。
    magpie 靠 `auth.refresh` 自动续期；对话本身只用 sk- key，token 过期不影响已发的对话。
+
+## 七、新手积分（2026-11-21，新账号）
+
+`GET /api/v1/users/me/newapi/signup-credits/claim`（与领取同路径）返回：
+
+```json
+{
+  "campaignKey": "...",
+  "stepKey": "day_1",
+  "status": "granted",
+  "claimable": false,
+  "amount": 200,
+  "mode": "automatic",
+  "startsAt": "...",
+  "endsAt": "...",
+  "title": "...",
+  "message": "..."
+}
+```
+
+- 首日 200 自动到账（`mode=automatic`，`status=granted`）；
+- 次日 300 按**注册满 24 小时**开放（不是自然日）：`endsAt` 之前 `claimable=false`；
+- `POST` 同路径、body `{}` 即可领取，**不需要 `day` 参数**（早期 `day=1|2` 的推断作废）。

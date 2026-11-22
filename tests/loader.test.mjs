@@ -1,19 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FloatboatPlugin } from "../index.mjs"
-
-/** 拦掉真实网络：把 globalThis.fetch 换成一个记录器 */
-function withStubFetch(handler, fn) {
-  const original = globalThis.fetch
-  const calls = []
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), init })
-    return handler(String(url), init)
-  }
-  return Promise.resolve(fn(calls)).finally(() => {
-    globalThis.fetch = original
-  })
-}
+import { withStubFetch } from "./helpers.mjs"
 
 const sseResponse = () =>
   new Response('data: {"id":"x","choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
@@ -95,6 +83,20 @@ test("baseURL 被宿主重复拼 /v1 也能收敛", async () => {
       })
       assert.equal(res.status, 200)
       assert.equal(calls[0].url, "https://newapi.aoe.chat/v1/chat/completions")
+    },
+  )
+})
+
+test("model 不需要改写时 body 原样透传，不重新序列化", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u3", metadata: { newapiKey: "sk-x" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  const rawBody = '{ "model": "lite",  "messages": [] }'
+  await withStubFetch(
+    () => sseResponse(),
+    async (calls) => {
+      await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", { method: "POST", body: rawBody })
+      assert.equal(calls[0].init.body, rawBody)
     },
   )
 })

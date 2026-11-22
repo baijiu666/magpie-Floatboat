@@ -75,7 +75,7 @@
 |---|---|
 | **契约**（`usageOf` 原文） | 顶层 `balance` 走 `text(u.balance)` —— **只认字符串**，数字会被丢成 `""`；窗口 `used` 现在是 `w?.used == null ? null : num(...)` —— **`null` = 没说**（不是 0）；窗口 `balance` 是 `typeof === "number"` —— **只认数字**，且契约注释写明：`sent without used, it is no share, yet routing knows the account and puts the one with the most left first among the provider's accounts in the same unit (#3950)`；`error` 会顶掉 windows；`signIn` 只认 `expired/kept/renewed`。 |
 | **原状** | 顶层 `balance` 给的是**数字** → 被丢掉；窗口多了个契约里没有的 `note`；上游没给余额时写 `balance: 0`（= 谎报「钱包空了」）。 |
-| **现在** | 顶层 `balance` 改 `"3,291 积分"`（字符串）；窗口就是 `{name: "积分", balance: <number>, unit: "积分"}` —— 没有 `used`/`limit`，因为上游给的是「没有总量的预付钱包」，硬凑分母只会画一条永远 100% 的假进度条；上游没给余额时输出一条 `{used: 0, aside: true, display: "上游没有返回余额"}` 的纯文本窗口（宿主不当它是占比，路由按「未读」处理，不撒谎）。 |
+| **现在** | **不写顶层 `balance`**：窗口已经渲染「积分 剩余 N 积分」，顶层再写一条会重复（0.1.4 起按截图确认去掉）。窗口就是 `{name: "积分", balance: <number>, unit: "积分"}` —— 没有 `used`/`limit`，因为上游给的是「没有总量的预付钱包」，硬凑分母只会画一条永远 100% 的假进度条；上游没给余额时输出一条 `{used: 0, aside: true, display: "上游没有返回余额"}` 的纯文本窗口（宿主不当它是占比，路由按「未读」处理，不撒谎）。 |
 | **状态** | ✅ 已修 + `tests/usage.test.mjs` 钉住 |
 
 ### ⑥ `auth.checkin(getAuth, provider)`
@@ -84,7 +84,7 @@
 |---|---|
 | **契约** | `outcome` 只能是 `claimed / done / ineligible / inactive / captcha / failed`，**别的字符串被改写成 `failed`** 并把原话贴出来（「插件答了 X」）；`credit` / `streak` 只认有限数字；`message` 原样展示；`until` 可选；**`signIn` 宿主不读**（`checkinOf` 只取那五项）。 |
 | **原状** | 返回 `outcome: "success"` 或 `"none"` —— **两个都不是合法值**，等于每次签到都显示失败。 |
-| **现在** | `claimed`（领到了）/ `done`（上游说已领过，含业务层报「已经领过」）/ `inactive`（端点 404，活动下线）/ `failed`（401 或真失败，message 带上游原文）。内部调试字段 `raw` 在钩子出口处剥掉。 |
+| **现在** | `claimed`（领到了）/ `inactive`（已领完、活动下线或端点 404）/ `failed`（401 或真失败，message 带上游原文）；业务层「已经领过」归 `inactive` 而不是登录过期。内部调试字段 `raw` 在钩子出口处剥掉。 |
 | **状态** | ✅ 已修 + `tests/checkin.test.mjs` 钉住 |
 
 ### ⑦ `provider.models(providerInfo, {auth, signal})`
@@ -166,7 +166,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 | `auth.options`（provider 级开关） | 没有「值得做成开关」的行为。`signInTimeoutMs` / `maxConcurrency` 走的是 magpie 的插件 options（`fn(input, options)` 第二个参数），不是 `auth.options` 那套布尔开关 |
 | 模型 `limit.context` 改成真实值 | 拿不到：网关 `/v1/models` 被上游关闭（404 `feature_not_supported`）。**不改，也不假装** |
 | `auth.import`（从文件导入账号） | 上游没有可批量兑换的凭据格式，不做 |
-| 签到请求体形状 | 仍然没有实机抓包（见 `src/checkin.mjs` 头部的边界说明）。**这次只修了返回值的契约形状，没有动猜测的请求体** |
+| 签到请求体形状 | 已实测（2026-11-21，新账号）：`GET` 同路径查状态，`POST` body `{}` 领取，不需要 `day` 参数；次日奖励按 `endsAt` 到点自动领取 |
 
 ---
 
@@ -175,7 +175,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 ```bash
 cd D:/AI/magpie/magpie-Floatboat
 node scripts/smoke.mjs          # 装配 + 模型表 + loader 路由（不联网）
-node --test tests/*.test.mjs    # 32 项，含契约形状
+node --test tests/*.test.mjs    # 36 项，含契约形状
 ```
 
 宿主侧（装好插件、重启后）：

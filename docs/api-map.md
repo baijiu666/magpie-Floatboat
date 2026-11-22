@@ -21,13 +21,17 @@ POST /api/desktop/auth/exchange        {code, state, deviceId, codeVerifier?}
 POST /api/desktop/auth/refresh         {refresh_token}
      → 同上
 GET  /api/desktop/user/me              Bearer access_token
-     → user{id,email,name,image,isAdmin} + creditBalance{remainingCredits,state,refreshedAt}
-       + hasActiveSubscription / membershipLevel / canUseUnlimitedMode / userContext
+     → data{id,name,email,image,isAdmin,...}
+       + credits{state, remainingCredits, source:"newapi", refreshedAt}
+       + billing{hasActiveSubscription, membershipLevel, planCode, expiresAt, ...}
+       + canUseUnlimitedMode / userContext
 POST /api/desktop/newapi/key           Bearer access_token   ← 必须 POST，GET 返回 405
      → {api_key: "sk-…"}
 GET  /api/desktop/features/entitlements
 GET  /api/desktop/user/context
-POST /api/v1/users/me/newapi/signup-credits/claim     新手积分（day 1 = 200，day 2 = 300）
+GET|POST /api/v1/users/me/newapi/signup-credits/claim
+     GET  → {claimable, amount, endsAt, ...} 查询领取状态
+     POST → body {} 领取（首日 200 / 次日 300 由上游按注册时间决定，无需 day 参数）
 ```
 
 设备配对（另一条链路，本插件没用）：

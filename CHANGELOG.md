@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## 0.1.5 — 2026-11-22
+
+清理版本：不改上游事实、不新增功能。删死代码、合并重复、去掉登录时的同步注册表扫描。
+
+- **登录更快**：`findBrowser()` 先用固定安装路径做纯 `existsSync` 快路径，全部落空才查
+  Windows 注册表（原来每次点击都会为 15 个 exe 同步 spawn `reg.exe`）；注册表结果进程内缓存。
+- **受控浏览器少一半 CDP 往返**：`readCaptured` 一次 `Runtime.evaluate` 同时取注入钩子
+  截获的地址和当前 `location.href`。
+- **请求转发不再无谓重序列化**：model 没被别名改写时直接透传宿主原始 body。
+- **合并重复**：`numberOrNull` / 错误 JSON Response 统一到 `http.mjs`；
+  次日自动领取复用 `desktop-api.refreshTokens`，不再内联一份 refresh POST。
+- **删死代码**：`GATEWAY_ORIGIN` / `DEEP_LINK_SCHEME` / `fetchEntitlements` /
+  `providerModelTable` / `allModelIds` / `findModel` / `modelSupportsVision` /
+  `usage.fmt` / 两处 `_internal`；`completeLogin` / `fetchUser` 里无人读取的字段。
+- **健壮性**：自动领取的 `setTimeout` 超过 2^31-1 时不再调度（避免溢出后立即触发）。
+- 新增 `tests/browser.test.mjs`（固定路径命中时不查注册表）与 body 原样透传用例；测试 33 → 36。
+
+## 0.1.2 – 0.1.4 — 2026-11-20 ~ 2026-11-21
+
+按提交主题归并（这几个版本没有逐条打 tag）：
+
+- **额度卡片去掉顶层 `balance`**：窗口已经显示积分，顶层再写会重复（截图确认）。
+- **签到按真实响应对齐**：`POST .../signup-credits/claim` body `{}`，不需要 `day`；
+  `reason=already_processed` / 已领取归 `inactive`，不再误报登录过期。
+- **签到 outcome 收敛到契约六值**：401 / 404 / 已领取各有明确落点。
+- **登录回归修复**：`about:blank` / `chrome://` / 普通 https 链接不再被当成裸授权码。
+- **次日奖励到点自动领取**：查状态拿到 `endsAt` 后调度定时器，到点刷新 token 领取；
+  没有每日签到时返回 `inactive` 隐藏入口。
+
 ## 0.1.1 — 2026-11-20
 
 与 magpie 插件契约全面对齐（核对面：本机 magpie **0.1.4445** 的内嵌契约源码，

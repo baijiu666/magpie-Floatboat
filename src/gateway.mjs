@@ -9,9 +9,16 @@
 
 import { CHAT_TIMEOUT_MS, GATEWAY_BASE, KEY_TTL_MS, USER_AGENT } from "./config.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
+import { tokenOf } from "./auth.mjs"
+import { errorResponse, jsonResponse } from "./http.mjs"
 
 /** uid → { key, at } */
 const keyCache = new Map()
+
+/** 缓存键：uid 优先，其次 accountId（和 invalidateKey 的入参保持一致） */
+function cacheKeyOf(auth) {
+  return String(auth?.uid || auth?.accountId || "default")
+}
 
 /** 从 auth 里取已有 key（登录时抓到的存在 metadata 里） */
 export function keyFromAuth(auth) {
@@ -28,8 +35,8 @@ export function invalidateKey(uid) {
  * @returns {Promise<string>}
  */
 export async function ensureNewApiKey(auth, { force = false } = {}) {
-  const uid = String(auth?.uid || auth?.accountId || "default")
-  const token = String(auth?.access || auth?.key || "")
+  const uid = cacheKeyOf(auth)
+  const token = tokenOf(auth)
 
   if (!force) {
     const fromAuth = keyFromAuth(auth)
@@ -49,11 +56,6 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
   const key = await fetchNewApiKey(token)
   keyCache.set(uid, { key, at: Date.now() })
   return key
-}
-
-/** 把上游错误体归一成 magpie 认的 {error:{message,type,code}} */
-function errorBody(message, type, code) {
-  return JSON.stringify({ error: { message, type, code } })
 }
 
 /**
@@ -96,24 +98,29 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     // key 被换掉 / 过期：换一次账号快照，重取 key，再试一次
     const fresh = getAuth ? await getAuth().catch(() => null) : null
     const effective = fresh ?? auth
-    invalidateKey(effective?.uid || auth?.uid)
+    invalidateKey(effective?.uid || effective?.accountId || auth?.uid || auth?.accountId)
     try {
       key = await ensureNewApiKey({ ...effective, metadata: { ...(effective?.metadata || {}), newapiKey: "" } }, { force: true })
       res = await send(key)
     } catch (e) {
-      return new Response(
-        errorBody(`模型网关鉴权失败，且无法重取 key：${String(e?.message ?? e)}`, "authentication_error", "sign_in_required"),
-        { status: 401, headers: { "content-type": "application/json" } },
+      return errorResponse(
+        401,
+        `模型网关鉴权失败，且无法重取 key：${String(e?.message ?? e)}`,
+        "authentication_error",
+        "sign_in_required",
       )
     }
   }
 
   if (res.status === 401) {
     const text = await res.text().catch(() => "")
-    return new Response(errorBody(`模型网关拒绝了这个 key：${text.slice(0, 200)}`, "authentication_error", "sign_in_required"), {
-      status: 401,
-      headers: { "content-type": "application/json", "x-magpie-sign-in": "expired" },
-    })
+    return errorResponse(
+      401,
+      `模型网关拒绝了这个 key：${text.slice(0, 200)}`,
+      "authentication_error",
+      "sign_in_required",
+      { "x-magpie-sign-in": "expired" },
+    )
   }
 
   // 其余状态原样透传：网关的错误体本身就是标准 OpenAI 形状，改它只会丢信息
@@ -129,8 +136,5 @@ export function modelsResponse(table) {
     owned_by: "floatboat",
     name: m.name,
   }))
-  return new Response(JSON.stringify({ object: "list", data }), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  })
+  return jsonResponse({ object: "list", data }, 200, { "content-type": "application/json; charset=utf-8" })
 }

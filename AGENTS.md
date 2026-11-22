@@ -4,7 +4,7 @@
 
 把 Floatboat 桌面端背后的 New API 网关接进 magpie。只有一个 provider：`floatboat`。
 
-`index.mjs` 只做装配（八个钩子），实现全在 `src/`。
+`index.mjs` 只做装配（七个钩子；`chat.headers` 故意不实现），实现全在 `src/`。
 
 ## 事实边界（改之前先看这一段）
 
@@ -18,7 +18,7 @@
 | `POST /api/desktop/newapi/key` | 实测 | **必须是 POST**，GET 会 405 |
 | 网关 `newapi.aoe.chat` 同时吃 OpenAI / Anthropic 协议 | 实测 | `/v1/chat/completions` 与 `/v1/messages` 都返回标准 401 |
 | `/v1/models` 被上游关掉 | 实测 | 404 `feature_not_supported` |
-| 积分领取的请求体 `{day:1|2}` | **未验证** | 只有方法名 `claimSignupCreditDayTwo` 作旁证 |
+| 积分领取的请求体 | 实测 | `GET|POST /api/v1/users/me/newapi/signup-credits/claim`；POST body `{}`，不需要 `day`（2026-11-21 新账号） |
 | 各模型的 context / output | 插件估计 | 网关不给目录 |
 
 改数据前先确认自己在改哪一栏 —— **别把插件常量写成厂商限制**。
@@ -27,7 +27,7 @@
 
 - **不打印 secret**：`sk-`、`access_token`、`refresh_token`、`aoe://…?code=` 一律 redact。
 - **不静默降级**：拿不到 key 就抛 401 / 明确错误，不要拿空 key 去打网关。
-- **不假装签到成功**：积分接口形状没验证，只能回传上游原话。
+- **不假装签到成功**：`outcome` 只用契约六值；拿不到结论时回传上游原话，不编成功。
 - **不注入系统提示词**：网关只做转发，system 由宿主决定。
 - **模型表永远不能空**：`config` 钩子在未登录时也要有内容。
 - **五个模态键必须显式写布尔**：省略 `image` ≠ 不支持图片。
@@ -36,16 +36,16 @@
 ## 目录
 
 ```
-index.mjs            八个钩子的装配
+index.mjs            七个钩子的装配
 src/config.mjs       上游事实（URL / SDK / UA / 图标）
 src/models.mjs       模型目录 + magpie 条目
-src/http.mjs         fetch 封装（超时 / 重试 / 错误归一）
+src/http.mjs         fetch 封装（超时 / 重试 / 错误归一 / JSON Response）
 src/desktop-api.mjs  floatboat.ai 的桌面端接口
 src/auth.mjs         登录编排（拼 state → 换 token → 补齐账号）
 src/browser-login.mjs 受控 Chromium + CDP 截深链
 src/gateway.mjs      sk- key 管理 + 聊天转发
 src/usage.mjs        积分 → usage 卡片
-src/checkin.mjs      新手积分领取
+src/checkin.mjs      新手积分领取 + 到点自动领取
 ```
 
 ## 定义完成

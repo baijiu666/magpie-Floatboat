@@ -5,7 +5,7 @@ import { FloatboatPlugin } from "../index.mjs"
 
 const METHODS = ["config", "auth", "provider"]
 
-test("八个钩子里只暴露契约里有的，chat.headers 故意不实现", async () => {
+test("钩子清单里只暴露契约里有的，chat.headers 故意不实现", async () => {
   const p = await FloatboatPlugin({}, {})
   for (const k of METHODS) assert.ok(p[k], `缺 ${k}`)
   assert.equal("chat.headers" in p, false, "没有头要加，声明了宿主每请求白跑一次 infoOf")

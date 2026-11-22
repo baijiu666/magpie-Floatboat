@@ -18,7 +18,7 @@ export class ApiError extends Error {
 }
 
 /** 上游错误体可能是三种形状，全部兼容 */
-export function messageOfBody(body, fallback) {
+function messageOfBody(body, fallback) {
   if (!body) return fallback
   if (typeof body === "string") return body.slice(0, 300) || fallback
   const candidates = [
@@ -37,6 +37,25 @@ export function messageOfBody(body, fallback) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms))
+}
+
+/** 上游有的字段是数字、有的是字符串；统一成 number | null */
+export function numberOrNull(v) {
+  const n = typeof v === "string" ? Number(v) : v
+  return typeof n === "number" && Number.isFinite(n) ? n : null
+}
+
+/** 一行 JSON Response（宿主 / 网关错误体共用） */
+export function jsonResponse(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  })
+}
+
+/** OpenAI 形状的错误 Response：{error:{message,type,code}} */
+export function errorResponse(status, message, type, code, headers = {}) {
+  return jsonResponse({ error: { message, type, code } }, status, headers)
 }
 
 /**
