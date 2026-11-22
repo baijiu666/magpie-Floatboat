@@ -36,6 +36,7 @@ import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
 import { importAllFromClient, importFromClient } from "./src/client-import.mjs"
+import { mapLimit, parseCredentialBlob } from "./src/bulk-import.mjs"
 import { accountLabelOf, buildSignInUrl, completeLogin, expiresAt, jwtExpiresIn, loginWithCode, newState, tokenOf, uidOf } from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser } from "./src/browser-login.mjs"
 import { errorResponse, errorText } from "./src/http.mjs"
@@ -46,8 +47,14 @@ async function loginFromImported(cred) {
     { accessToken: cred.access, refreshToken: cred.refresh, expiresIn: jwtExpiresIn(cred.access) },
     {},
   )
-  if (result.type === "success" && cred.apiKey && !result.metadata.newapiKey) {
-    result.metadata.newapiKey = cred.apiKey
+  if (result?.type === "success") {
+    if (cred.apiKey && !result.metadata.newapiKey) {
+      result.metadata.newapiKey = cred.apiKey
+    }
+    // 契约要字符串：只有 sk- key 的账号没有 access，别把 undefined 塞回去
+    result.access = String(result.access ?? cred.access ?? "")
+    result.refresh = String(result.refresh ?? cred.refresh ?? "")
+    if (cred.label) result.accountId = cred.label
   }
   return result
 }
@@ -177,27 +184,65 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         },
       ],
 
-      // ── 多账号：magpie 的「从文件导入账号」──────────────
-      // 宿主会一次收下多个 success；文件内容不用，直接读本机客户端。
-      import: async (_texts, { signal } = {}) => {
-        try {
-          const accounts = await importAllFromClient()
-          const results = []
-          for (const cred of accounts) {
-            if (signal?.aborted) break
-            try {
-              results.push(await loginFromImported(cred))
-            } catch (e) {
-              results.push({ type: "failed", error: errorText(e) })
+      // ── 多账号：magpie 的「导入账号」──────────────
+      // 宿主把选中文件的文本一次性交进来（texts），这里两路都吃：
+      //   · 文件里有可解析的凭据 → 批量并发换 token（真正的「一键批量导入」）；
+      //   · 文件解析不出东西（或没给文件）→ 退回读本机 Floatboat 客户端。
+      import: async (texts, { signal } = {}) => {
+        const { entries, errors } = parseCredentialBlob(texts ?? [])
+        const failures = errors.slice(0, 20).map((e) => ({
+          type: "failed",
+          error: `第 ${e.line} 行无法识别：${String(e.raw).slice(0, 80)}`,
+        }))
+
+        // 文件里没有凭据：沿用旧行为，读本机客户端（多账号一次读全）
+        if (entries.length === 0) {
+          try {
+            const accounts = await importAllFromClient()
+            const results = []
+            for (const cred of accounts) {
+              if (signal?.aborted) break
+              try {
+                results.push(await loginFromImported(cred))
+              } catch (e) {
+                results.push({ type: "failed", error: errorText(e) })
+              }
             }
+            if (results.length) return results
+            return failures.length ? failures : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
+          } catch (e) {
+            return failures.length ? failures : [{ type: "failed", error: errorText(e) }]
           }
-          return results.length ? results : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
-        } catch (e) {
-          return [{ type: "failed", error: errorText(e) }]
         }
+
+        // 有凭据：并发处理（上限 4，别把上游打爆）
+        const results = await mapLimit(entries, 4, async (e) => {
+          if (signal?.aborted) return { type: "failed", error: "已取消" }
+          try {
+            if (e.code) return await loginWithCode({ code: e.code, state: e.state })
+            return await loginFromImported(e)
+          } catch (err) {
+            return { type: "failed", error: errorText(err) }
+          }
+        })
+
+        // 同一账号只留第一条（uid 去重），其余算重复跳过
+        const seen = new Set()
+        const unique = []
+        for (const r of results) {
+          if (r?.type === "success") {
+            const key = String(r.uid || r.accountId || "")
+            if (key && seen.has(key)) continue
+            if (key) seen.add(key)
+          }
+          unique.push(r)
+        }
+        return [...unique, ...failures]
       },
-      importFrom: "任意一个文件（插件会读取本机 Floatboat 客户端）",
-      importFroms: { en: "Any file (the plugin reads the local Floatboat client)" },
+      importFrom: "账号文件：JSON / 每行回调链接 / 每行 sk- key；或任意文件以读取本机 Floatboat 客户端",
+      importFroms: {
+        en: "Accounts file: JSON / callback links (one per line) / sk- keys (one per line); or any file to read the local client",
+      },
 
       // ═══ ③ 续期 ══════════════════════════════════════════════════
       // 契约：refresh(auth, provider)，返回要覆盖到旧账号上的字段

@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 0.1.9 — 2026-11-23
+
+- **批量导入账号**：宿主的「导入账号」现在会解析文件内容，一个文件一次导入多个账号，不再一个个登录。
+  - 新增 `src/bulk-import.mjs`：`parseCredentialBlob()` 支持 JSON 数组 / `{accounts:[]}` / JSONL /
+    每行 `aoe://…?code=&state=` 回调链接 / 每行 `sk-` key / `access|refresh`，可混排；按内容去重，逐行报错。
+  - `auth.import` 改为并发 4 路换取 token（`mapLimit`），成功结果再按 uid 去重；文件解析不出凭据时
+    退回读本机客户端（原行为）。
+  - 只有 `sk-` key 的条目也能入账：`loginFromImported` 会把 access/refresh 归一成字符串，不再塞 undefined。
+  - 单测 +9（`tests/bulk-import.test.mjs`），合计 62 项。
+
 ## 0.1.8 — 2026-11-23
 
 - **修「Missing state」死路**：登录页（客户端渲染）在没有 `?state=` 时只显示
