@@ -62,6 +62,18 @@ node scripts/export-accounts.mjs --out accounts.jsonl --dir "D:\\backup\\Floatbo
 
 导出脚本默认写文件、不往终端打印 token；加 `--stdout` 才输出（注意场合）。
 
+### 批量浏览器登录（要收验证码时用）
+
+每个号都要收短信/邮箱验证码、或走 Google 授权，没法完全无人值守，就用这个脚本：一次弹一个窗口，登完自动记一条、接着弹下一个。
+
+```bash
+node scripts/login-accounts.mjs --out accounts.jsonl            # 每登完一个问你继续不
+node scripts/login-accounts.mjs --out accounts.jsonl --count 5  # 登 5 个就停
+node scripts/login-accounts.mjs --out accounts.jsonl --count 5 --yes  # 连续开 5 个，不询问
+```
+
+逐条追加写文件，Ctrl+C 随时停；已经登上的不会丢。跑完在 magpie「导入账号」选 `accounts.jsonl`。
+
 ## 自检
 
 ```bash
