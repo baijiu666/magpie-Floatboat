@@ -58,9 +58,9 @@ export function errorResponse(status, message, type, code, headers = {}) {
   return jsonResponse({ error: { message, type, code } }, status, headers)
 }
 
-/** 错误对象 → 给用户看的一句话 */
+/** 错误对象 → 给用户看的一句话（统一在这里脱敏，调用方不用逐个记得） */
 export function errorText(error) {
-  return String(error?.message ?? error)
+  return redact(String(error?.message ?? error))
 }
 
 /** 把可能回显的 token / 深链从日志/错误文案里替换掉 */
@@ -98,8 +98,9 @@ export async function apiFetch(url, o = {}) {
     token,
     signal,
     timeoutMs = API_TIMEOUT_MS,
-    retries = 2,
+    retries: rawRetries = 2,
   } = o
+  const retries = Math.max(0, Math.trunc(Number(rawRetries)) || 0)
 
   const headers = {
     accept: "application/json",
@@ -109,7 +110,6 @@ export async function apiFetch(url, o = {}) {
     ...extra,
   }
 
-  let lastErr
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const res = await fetch(url, {
@@ -132,7 +132,6 @@ export async function apiFetch(url, o = {}) {
       if (!res.ok) {
         // 5xx 重试，4xx 直接抛
         if (res.status >= 500 && attempt < retries) {
-          lastErr = new ApiError(res.status, "upstream_error", messageOfBody(body, `上游 ${res.status}`), body)
           await sleep(300 * (attempt + 1))
           continue
         }
@@ -157,7 +156,6 @@ export async function apiFetch(url, o = {}) {
       return body
     } catch (e) {
       if (e instanceof ApiError) throw e
-      lastErr = e
       const code = e?.cause?.code || e?.code || ""
       const retryable = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR/.test(String(code))
       if (attempt < retries && retryable) {
@@ -167,7 +165,6 @@ export async function apiFetch(url, o = {}) {
       throw new ApiError(0, "network_error", `网络错误：${errorText(e)}`, null)
     }
   }
-  throw lastErr ?? new ApiError(0, "network_error", "网络错误", null)
 }
 
 /** 从任意嵌套结构里找出第一个叫 name 的字段（上游响应包裹层不统一） */

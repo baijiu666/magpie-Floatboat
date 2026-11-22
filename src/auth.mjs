@@ -114,8 +114,9 @@ export async function completeLogin(tokens, { signal } = {}) {
     accountId,
     uid,
     metadata: {
-      // 只存插件真正会读回的那一个字段（gateway.mjs 的 keyFromAuth）
+      // gateway.mjs 的 keyFromAuth 读 newapiKey；fbk1.mjs 用 email 取加密公钥。
       newapiKey,
+      ...(user?.email ? { email: user.email } : {}),
     },
   }
 }

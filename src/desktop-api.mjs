@@ -37,26 +37,26 @@ function tokensOf(raw) {
   return { accessToken, refreshToken, expiresIn }
 }
 
-/** 授权码换 token */
-export async function exchangeCode({ code, state, deviceId, signal }) {
-  const raw = await apiFetch(`${WEB_BASE}/api/desktop/auth/exchange`, {
+/** 一次性凭据换 token：不重试，避免 5xx 后把已经消费掉的 code/refresh 再打一遍 */
+async function postTokens(path, json, signal) {
+  const raw = await apiFetch(`${WEB_BASE}${path}`, {
     method: "POST",
-    json: { code, state, deviceId: deviceId ?? null },
+    json,
     signal,
     timeoutMs: 30_000,
+    retries: 0,
   })
   return tokensOf(raw)
 }
 
+/** 授权码换 token */
+export async function exchangeCode({ code, state, deviceId, signal }) {
+  return postTokens("/api/desktop/auth/exchange", { code, state, deviceId: deviceId ?? null }, signal)
+}
+
 /** refresh_token 换新 access_token */
 export async function refreshTokens({ refreshToken, signal }) {
-  const raw = await apiFetch(`${WEB_BASE}/api/desktop/auth/refresh`, {
-    method: "POST",
-    json: { refresh_token: refreshToken },
-    signal,
-    timeoutMs: 30_000,
-  })
-  return tokensOf(raw)
+  return postTokens("/api/desktop/auth/refresh", { refresh_token: refreshToken }, signal)
 }
 
 /**

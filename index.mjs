@@ -11,7 +11,8 @@
 //
 // 所以插件只干两件事：
 //   1. 用和桌面端一模一样的登录换到 floatboat 的 access/refresh token；
-//   2. 拿 token 换网关的 sk- key，然后把宿主的 /chat/completions 原样转过去。
+//   2. 拿 token 换网关的 sk- key，再包成官方 FBK1 加密 token，
+//      把宿主的 /chat/completions 原样转过去。
 // 不注入任何官方系统提示词 —— 网关只做模型转发，system 是宿主自己写的那一份。
 //
 // ═══════════════════════════════════════════════════════════════════════
@@ -77,7 +78,9 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
   const signInTimeoutMs = Number.isFinite(options?.signInTimeoutMs)
     ? Math.max(30_000, Number(options.signInTimeoutMs))
     : 5 * 60_000
-  const maxConcurrency = Number.isFinite(options?.maxConcurrency) ? Number(options.maxConcurrency) : 4
+  const maxConcurrency = Number.isFinite(options?.maxConcurrency)
+    ? Math.max(1, Math.min(1000, Math.trunc(Number(options.maxConcurrency))))
+    : 4
   // 额外扫描的客户端目录（多台机器 / 多份数据拷贝）；FLOATBOAT_IMPORT_DIRS 也支持
   const importDirs = options?.importDirs ?? []
   const failedResult = (e) => ({ type: "failed", error: errorText(e) })
@@ -124,7 +127,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           label: "浏览器登录",
           // 宿主支持 labels 多语言（一次最多 16 种，每种 ≤ 300 字）；label 本身仍是兜底
           labels: { en: "Sign in with a browser" },
-          async authorize() {
+          async authorize(_inputs, { signal } = {}) {
             const browser = findBrowser()
             if (!browser) {
               // 契约：start 不了可以返回 {type:"failed", error} 而不是抛（宿主原话：
@@ -141,6 +144,11 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             const state = newState()
             const url = buildSignInUrl(state)
             const controller = new AbortController()
+            const onAuthorizeAbort = () => controller.abort()
+            if (signal?.aborted) controller.abort()
+            else signal?.addEventListener?.("abort", onAuthorizeAbort, { once: true })
+            const cleanupAuthorize = () => signal?.removeEventListener?.("abort", onAuthorizeAbort)
+
             const pending = chromiumDeepLinkLogin({
               browser,
               url,
@@ -157,10 +165,13 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               instructions:
                 `已用 ${browser.name} 打开 Floatboat 登录页：` +
                 "用你的 Floatboat 账号登录（手机号/邮箱/第三方都行），成功后会自动回到这里，不需要复制任何内容。",
-              close: () => controller.abort(),
-              async callback(_value, { signal } = {}) {
+              close: () => {
+                cleanupAuthorize()
+                controller.abort()
+              },
+              async callback(_value, { signal: callbackSignal } = {}) {
                 const onAbort = () => controller.abort()
-                signal?.addEventListener?.("abort", onAbort, { once: true })
+                callbackSignal?.addEventListener?.("abort", onAbort, { once: true })
                 try {
                   const hit = await pending
                   if (hit.state !== state) {
@@ -169,11 +180,13 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                       error: "回调里的 state 对不上（可能贴了别的窗口的链接），请重试一次",
                     }
                   }
-                  return await loginWithCode({ code: hit.code, state: hit.state })
+                  // 交换 code / 拉 user/me / 取 key 都跟着取消一起停
+                  return await loginWithCode({ code: hit.code, state: hit.state, signal: callbackSignal ?? signal })
                 } catch (e) {
                   return { type: "failed", error: errorText(e) }
                 } finally {
-                  signal?.removeEventListener?.("abort", onAbort)
+                  callbackSignal?.removeEventListener?.("abort", onAbort)
+                  cleanupAuthorize()
                   controller.abort()
                 }
               },
@@ -209,16 +222,15 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
         if (!entries.length) {
           try {
-            const accounts = await importAllFromClient({ dirs: importDirs })
-            const results = []
-            for (const cred of accounts) {
-              if (signal?.aborted) break
+            const accounts = await importAllFromClient({ dirs: importDirs, signal })
+            const results = await mapLimit(accounts, importConcurrency, async (cred) => {
+              if (signal?.aborted) return { type: "failed", error: "已取消" }
               try {
-                results.push(await loginFromImported(cred, { signal }))
+                return await loginFromImported(cred, { signal })
               } catch (e) {
-                results.push(failedResult(e))
+                return failedResult(e)
               }
-            }
+            })
             if (results.length) return results
             return failures.length ? failures : [{ type: "failed", error: "没有读到 Floatboat 账号" }]
           } catch (e) {
@@ -283,6 +295,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             metadata: {
               ...(auth?.metadata || {}),
               ...(newapiKey ? { newapiKey } : {}),
+              ...(user?.email ? { email: user.email } : {}),
             },
           }
         } catch (e) {
@@ -367,7 +380,19 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               if (changed) body = JSON.stringify(parsed)
             }
 
-            const auth = await getAuth()
+            let auth
+            try {
+              auth = await getAuth()
+            } catch (e) {
+              // loader.fetch 契约：必须返回 Response，不能把宿主存储错误抛出去
+              return errorResponse(
+                401,
+                `Floatboat 登录状态不可用：${redact(errorText(e))}`,
+                "authentication_error",
+                "sign_in_required",
+                { "x-magpie-sign-in": "expired" },
+              )
+            }
             const headers = new Headers(init?.headers ?? req?.headers ?? {})
 
             try {
@@ -413,7 +438,12 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       // ═══ ⑤ 额度 ══════════════════════════════════════════════════
       // 契约：usage(getAuth, provider, {signal})；第三个参数只在宿主给了 signal 时才传
       async usage(getAuth, _provider, opts = {}) {
-        const auth = await getAuth()
+        let auth
+        try {
+          auth = await getAuth()
+        } catch {
+          return usageError("Floatboat 登录状态不可用，请重新登录一次", { signIn: "expired" })
+        }
         const token = tokenOf(auth)
         if (!token && auth?.metadata?.newapiKey) return usageError("该账号只有 sk- key，无法查询积分")
         if (!token) return usageError("Floatboat 未登录")

@@ -1,13 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FloatboatPlugin } from "../index.mjs"
-import { json, withStubFetch } from "./helpers.mjs"
-
-const sseResponse = () =>
-  new Response('data: {"id":"x","choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
-    status: 200,
-    headers: { "content-type": "text/event-stream" },
-  })
+import { json, sseResponse, withStubFetch } from "./helpers.mjs"
 
 test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
   const plugin = await FloatboatPlugin({}, {})
@@ -210,4 +204,40 @@ test("402 转成可执行的余额不足错误，不自己重试", async () => {
       assert.equal(hits, 1)
     },
   )
+})
+
+test("getAuth 抛错时返回 401 Response，而不是让 loader.fetch 拒绝", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const loader = await plugin.auth.loader(async () => {
+    throw new Error("storage down")
+  }, {})
+  let hits = 0
+
+  await withStubFetch(
+    () => {
+      hits++
+      return json({})
+    },
+    async () => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "lite", messages: [] }),
+      })
+      assert.equal(res.status, 401)
+      assert.equal(res.headers.get("x-magpie-sign-in"), "expired")
+      const body = await res.json()
+      assert.equal(body.error.code, "sign_in_required")
+      assert.equal(hits, 0)
+    },
+  )
+})
+
+test("usage：getAuth 抛错时返回错误卡片，而不是抛异常", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const usage = await plugin.auth.usage(async () => {
+    throw new Error("storage down")
+  }, "floatboat", {})
+  assert.equal(usage.signIn, "expired")
+  assert.match(usage.error, /登录状态不可用/)
+  assert.deepEqual(usage.windows, [])
 })

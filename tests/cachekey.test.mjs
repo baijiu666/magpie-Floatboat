@@ -40,6 +40,17 @@ test("数组 content 也能取到前缀文本", () => {
   assert.match(promptCacheKey(parsed), /^fbc-/)
 })
 
+test("只有图片不同的会话 key 不同（非文本 part 也参与摘要）", () => {
+  const image = (url) => [
+    { type: "text", text: "看图" },
+    { type: "image_url", image_url: { url } },
+  ]
+  const a = body([{ role: "user", content: image("https://example.com/a.png") }])
+  const b = body([{ role: "user", content: image("https://example.com/b.png") }])
+  assert.notEqual(promptCacheKey(a), promptCacheKey(b))
+  assert.notEqual(promptCacheKey(a), promptCacheKey(body([{ role: "user", content: "看图" }])))
+})
+
 test("超长 system 不会把第一条 user 挤出 key（不同会话不撞）", () => {
   const system = "S".repeat(6000)
   const a = body([

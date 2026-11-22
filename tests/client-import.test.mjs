@@ -129,12 +129,8 @@ test("候选目录：尾斜杠 / 大小写重复只留一条", () => {
 
 test("解 user_auth 的 v2 密文", () => {
   const key = randomBytes(32)
-  const nonce = randomBytes(12)
   const plain = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"
-  const cipher = createCipheriv("aes-256-gcm", key, nonce)
-  const ciphertext = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()])
-  const value = `v2:${nonce.toString("base64")}:${cipher.getAuthTag().toString("base64")}:${ciphertext.toString("base64")}`
-  assert.equal(decryptV2(value, key), plain)
+  assert.equal(decryptV2(sealV2(plain, key), key), plain)
 })
 
 test("db_metadata 里的 credential_master_key_v1", () => {
@@ -158,6 +154,12 @@ test("user_auth 明文行也能取 token", () => {
     refresh: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIyIn0.sig",
     apiKey: "sk-test",
   })
+})
+
+test("只有 refresh_token 的行也能导出（靠续期恢复）", () => {
+  const refresh = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIyIn0.sig"
+  const accounts = extractAccounts([{ refresh_token: refresh }], null)
+  assert.deepEqual(accounts, [{ access: "", refresh, apiKey: "" }])
 })
 
 test("多个 user_auth 行导出多个账号", () => {

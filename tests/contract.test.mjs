@@ -27,7 +27,7 @@ test("config 钩子：用户已有自己的 provider 条目时也要补齐，不
   assert.equal(got.name, "我自己起的名字", "用户的 name 优先")
   assert.equal(got.npm, "@ai-sdk/openai-compatible")
   assert.equal(got.api, "https://newapi.aoe.chat/v1")
-  assert.ok(Object.keys(got.models).length >= 13, "模型表必须被补齐")
+  assert.equal(Object.keys(got.models).length, 13, "模型表必须被补齐")
   assert.equal(got.searches, false)
 
   // 用户自己的模型覆盖 + disabled 可以关掉某条
@@ -79,7 +79,7 @@ test("usage：未登录时给 error + signIn，不抛栈", async () => {
 test("provider.models 拿到的是 Model 形状，且条数与静态表一致", async () => {
   const p = await FloatboatPlugin({}, {})
   const table = await p.provider.models({ id: "floatboat" }, { auth: {} })
-  assert.ok(Object.keys(table).length >= 13)
+  assert.equal(Object.keys(table).length, 13)
   for (const [id, m] of Object.entries(table)) {
     assert.equal(m.id, id)
     assert.equal(typeof m.capabilities.input.image, "boolean")

@@ -54,6 +54,9 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
 - `POST /v1/messages`（Anthropic 协议，`x-api-key` + `anthropic-version`）
 - `GET /v1/models` → **上游关闭**：`404 {"code":"feature_not_supported"}`
 - `/api/*` 走 New API 自己的会话鉴权（`/api/status` 公开，`/api/pricing` 被 nginx 挡）
+- 鉴权：裸 `Bearer sk-…` 可用，但会被注入维护提示；官方客户端用
+  `Bearer fbk1.<5 段>`（token 带 `appVersion` / `email`）。公钥接口
+  `POST /api/desktop/key-encryption/public-key`（HMAC 签名，响应是 AES-GCM 信封）。
 
 错误体统一带 `X-Aoe-Error-Code` / `X-Oneapi-Request-Id` 头。
 

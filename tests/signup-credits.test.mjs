@@ -49,6 +49,24 @@ test("同一 uid 在下次检查前不重复查", async () => {
   )
 })
 
+test("同一 uid 并发检查只发一轮请求", async () => {
+  let hits = 0
+  await withStubFetch(
+    async () => {
+      hits++
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return json({ code: 0, data: { claimable: false } })
+    },
+    async () => {
+      await Promise.all([
+        claimSignupCredits({ accessToken: "tok", uid: "u-inflight" }),
+        claimSignupCredits({ accessToken: "tok", uid: "u-inflight" }),
+      ])
+      assert.equal(hits, 1)
+    },
+  )
+})
+
 test("401 / 已领取都不抛错", async () => {
   await withStubFetch(
     () => json({ error: { message: "invalid token" } }, 401),

@@ -74,12 +74,19 @@ Chromium Local State.os_crypt.encrypted_key
 
 ## 六、两个上游现象（不是插件 bug）
 
-1. **content 末尾被注入提示**：每次响应都带
+1. **content 末尾被注入维护提示**：每次响应都带
    `### 💡 Tip: Your current client version will soon stop receiving maintenance...`。
-   这是上游针对非官方客户端注入的文本，插件不剥离（保持响应真实），在此说明。
+   **根因不是版本落后，也不是少了普通请求头**：网关按 Authorization 方案识别客户端。
+   官方桌面端发 FBK1 加密 token（`Bearer fbk1.<header>.<encKey>.<iv>.<ciphertext>.<tag>`，
+   token 里带 `appVersion` / `email`）；裸 `Bearer sk-` 会被当成非官方客户端。
+   2026-11-23 实测：同一条 `gpt-6.2-sol` 请求，裸 Bearer 带提示；改走 FBK1 后返回纯 `OK`，
+   流式 / 非流式都不再注入。
+   实现见 `src/fbk1.mjs`（0.1.9）：先 `POST /api/desktop/key-encryption/public-key`
+   取 RSA 公钥（请求 HMAC-SHA256 签名 + 响应 AES-256-GCM 信封），每个请求用
+   RSA-OAEP(SHA-256) 包 CEK、AES-256-GCM 加密 60 秒 token；公钥缓存，失败回退裸 Bearer。
+   只有 sk- key、没有邮箱的账号仍走裸 Bearer，会继续看到这条提示。
    2026-11-23 复查 `release.aoe.chat/latest.yml` / `latest-mac.yml`：最新稳定版仍是 **0.6.7**
-   （releaseDate 2026-11-19），插件 UA 也已经是 0.6.7。所以这条提示不是客户端版本落后，
-   升级版本不会去掉它。
+   （releaseDate 2026-11-19），插件 UA 也已经是 0.6.7。
 2. **access_token 只有 15 分钟**（refresh 返回 `expires_in=900`）。
    magpie 靠 `auth.refresh` 自动续期；对话本身只用 sk- key，token 过期不影响已发的对话。
 

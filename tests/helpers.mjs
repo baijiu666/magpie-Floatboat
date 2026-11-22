@@ -23,3 +23,11 @@ export function json(body, status = 200) {
     headers: { "content-type": "application/json" },
   })
 }
+
+/** 一条最小的 SSE 聊天响应 */
+export function sseResponse() {
+  return new Response('data: {"id":"x","choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  })
+}

@@ -8,7 +8,7 @@ await plugin.config(cfg)
 const provider = cfg.provider?.floatboat
 if (!provider) throw new Error("config 钩子没有写出 provider")
 const modelCount = Object.keys(provider.models || {}).length
-if (modelCount < 10) throw new Error(`模型表太小：${modelCount}`)
+if (modelCount !== 13) throw new Error(`模型表应为 13 个，实际 ${modelCount}`)
 
 const auth = {
   access: "fake-access-token",

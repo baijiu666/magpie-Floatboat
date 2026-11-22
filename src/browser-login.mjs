@@ -14,7 +14,7 @@
 import { spawn, execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, posix, win32 } from "node:path"
 import { createServer } from "node:net"
 
 const WIN_EXES = [
@@ -38,6 +38,14 @@ const WIN_EXES = [
 /** 注册表查询结果缓存：一次登录里 findBrowser 只查一遍，不在每次点击时重跑 reg.exe */
 const registryCache = new Map()
 
+/** 注册表键的完整路径（单独抽出来，防止模板字符串把反斜杠吃掉） */
+export function registryKeyPaths(exe, root) {
+  return [
+    `${root}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
+    `${root}\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
+  ]
+}
+
 /** Windows 注册表 App Paths 查浏览器；查不到返回空串 */
 function registryAppPath(exe) {
   if (process.platform !== "win32") return ""
@@ -45,12 +53,9 @@ function registryAppPath(exe) {
 
   let found = ""
   for (const root of ["HKCU", "HKLM"]) {
-    for (const tail of [
-      `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\${exe}`,
-      `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\${exe}`,
-    ]) {
+    for (const key of registryKeyPaths(exe, root)) {
       try {
-        const out = execFileSync("reg", ["query", `${root}\${tail}`, "/ve"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] })
+        const out = execFileSync("reg", ["query", key, "/ve"], { encoding: "utf8", timeout: 800, stdio: ["ignore", "pipe", "ignore"] })
         const line = out.split("\n").find((l) => /REG_SZ/i.test(l))
         const path = line?.split("REG_SZ")[1]?.trim()
         if (path && existsSync(path)) {
@@ -66,42 +71,50 @@ function registryAppPath(exe) {
 }
 
 /** 候选浏览器（按优先级） */
-function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath } = {}) {
+function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath, deadline = Infinity } = {}) {
   const local = env.LOCALAPPDATA || ""
   const roaming = env.APPDATA || ""
   const pf = env.PROGRAMFILES || ""
   const pf86 = env["PROGRAMFILES(X86)"] || env["ProgramFiles(x86)"] || ""
   const list = []
+  const joinPath = platform === "win32" ? win32.join : posix.join
   const add = (name, path) => {
-    if (path) list.push({ name, path })
+    // 环境变量缺失时 join("", ...) 会得到相对路径；绝不能按 CWD 去 spawn
+    if (typeof path !== "string" || !path) return
+    const absolute = platform === "win32" ? win32.isAbsolute(path) : posix.isAbsolute(path)
+    if (absolute) list.push({ name, path })
   }
 
   if (platform === "win32") {
     for (const exe of WIN_EXES) {
+      if (Date.now() > deadline) break
       const fromRegistry = lookup(exe)
-      if (fromRegistry) add(exe.replace(/\.exe$/i, ""), fromRegistry)
+      if (fromRegistry) {
+        add(exe.replace(/\.exe$/i, ""), fromRegistry)
+        break
+      }
     }
-    add("Chrome", join(pf, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chrome", join(pf86, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chrome", join(local, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chromium", join(local, "Chromium", "Application", "chrome.exe"))
-    add("360极速浏览器X", join(local, "360ChromeX", "Chrome", "Application", "360ChromeX.exe"))
-    add("360浏览器", join(local, "360Chrome", "Chrome", "Application", "360chrome.exe"))
-    add("360安全浏览器", join(roaming, "secoresdk", "360se6", "Application", "360se.exe"))
-    add("QQ浏览器", join(local, "Tencent", "QQBrowser", "Application", "QQBrowser.exe"))
-    add("Brave", join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
-    add("Brave", join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
-    add("Vivaldi", join(local, "Vivaldi", "Application", "vivaldi.exe"))
-    add("Opera", join(local, "Programs", "Opera", "opera.exe"))
-    add("Opera", join(roaming, "Opera Software", "Opera Stable", "opera.exe"))
-    add("搜狗浏览器", join(local, "SogouExplorer", "SogouExplorer.exe"))
-    add("2345浏览器", join(local, "2345Explorer", "2345Explorer.exe"))
-    add("猎豹浏览器", join(local, "liebao", "liebao.exe"))
-    add("Maxthon", join(roaming, "Maxthon3", "Bin", "Maxthon.exe"))
-    add("UC浏览器", join(local, "UCBrowser", "Application", "UCBrowser.exe"))
-    add("夸克浏览器", join(local, "Quark", "Quark.exe"))
-    add("Edge", join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"))
-    add("Edge", join(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
+    add("Chrome", joinPath(pf, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome", joinPath(pf86, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome", joinPath(local, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chromium", joinPath(local, "Chromium", "Application", "chrome.exe"))
+    add("360极速浏览器X", joinPath(local, "360ChromeX", "Chrome", "Application", "360ChromeX.exe"))
+    add("360浏览器", joinPath(local, "360Chrome", "Chrome", "Application", "360chrome.exe"))
+    add("360安全浏览器", joinPath(roaming, "secoresdk", "360se6", "Application", "360se.exe"))
+    add("QQ浏览器", joinPath(local, "Tencent", "QQBrowser", "Application", "QQBrowser.exe"))
+    add("Brave", joinPath(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
+    add("Brave", joinPath(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
+    add("Vivaldi", joinPath(local, "Vivaldi", "Application", "vivaldi.exe"))
+    add("Opera", joinPath(local, "Programs", "Opera", "opera.exe"))
+    add("Opera", joinPath(roaming, "Opera Software", "Opera Stable", "opera.exe"))
+    add("搜狗浏览器", joinPath(local, "SogouExplorer", "SogouExplorer.exe"))
+    add("2345浏览器", joinPath(local, "2345Explorer", "2345Explorer.exe"))
+    add("猎豹浏览器", joinPath(local, "liebao", "liebao.exe"))
+    add("Maxthon", joinPath(roaming, "Maxthon3", "Bin", "Maxthon.exe"))
+    add("UC浏览器", joinPath(local, "UCBrowser", "Application", "UCBrowser.exe"))
+    add("夸克浏览器", joinPath(local, "Quark", "Quark.exe"))
+    add("Edge", joinPath(pf86, "Microsoft", "Edge", "Application", "msedge.exe"))
+    add("Edge", joinPath(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
     return dedupe(list)
   }
 
@@ -142,7 +155,7 @@ export function findBrowser({ platform = process.platform, env = process.env, ex
 
   // 慢路径：固定路径都没有才查注册表（覆盖非标准安装目录）。
   // 代价是偶发情况下注册表里的 Chrome 会输给路径里的 Edge —— 任何一个都能登录，可接受。
-  return browserCandidates({ platform, env, lookup }).find((b) => exists(b.path)) ?? null
+  return browserCandidates({ platform, env, lookup, deadline: Date.now() + 3000 }).find((b) => exists(b.path)) ?? null
 }
 
 async function freePort() {
@@ -257,6 +270,11 @@ class CdpSession {
   }
 
   close() {
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error("CDP session closed"))
+      this.pending.delete(id)
+    }
     try {
       this.ws.close()
     } catch {}
@@ -267,7 +285,7 @@ class CdpSession {
  * 注入到页面里的钩子：截 deep link，但不放行。
  * 用 Location.prototype 上的访问器拦截，覆盖 location.href / assign / replace / window.open / <a>.click。
  */
-const HOOK_SOURCE = `(() => {
+export const HOOK_SOURCE = String.raw`(() => {
   if (window.__magpieFloatboatHook) return 'installed'
   window.__magpieFloatboatHook = true
   window.__magpieFloatboatCaptured = []
@@ -418,8 +436,12 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   let spawnError = null
+  let exited = false
   child.once("error", (error) => {
     spawnError = error
+  })
+  child.once("exit", () => {
+    exited = true
   })
 
   const sessions = new Map()
@@ -499,11 +521,25 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const deadline = Date.now() + timeoutMs
+  const startedAt = Date.now()
   try {
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new Error("登录已取消")
       if (spawnError) throw new Error(`浏览器启动失败：${spawnError.message}`)
+      if (exited) {
+        throw new Error(
+          "浏览器已退出（可能把登录页交给了已运行的实例）。请关闭所有浏览器窗口后重试，或改用「从本机导入」。",
+        )
+      }
       await attachAll()
+
+      // 进程还活着但一直连不上 CDP：多半是调试端口被策略禁用，别干等 5 分钟
+      if (!sessions.size && Date.now() - startedAt > 12_000) {
+        const version = await getJson(`http://127.0.0.1:${port}/json/version`, 1500).catch(() => null)
+        if (!version) {
+          throw new Error("浏览器没有开启调试端口（可能被安全策略禁用）。请改用「从本机导入」。")
+        }
+      }
 
       await Promise.all(
         [...sessions].map(async ([sid, s]) => {
@@ -518,6 +554,8 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       for (const u of captured) {
         const parsed = parseCallback(u)
         if (parsed?.code) {
+          // 之前截到的别的窗口回调（state 对不上）不要提前结束登录
+          if (state && parsed.state && parsed.state !== state) continue
           return { ...parsed, browser: browser.name }
         }
       }

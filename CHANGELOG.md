@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 0.1.9 — 2026-11-23
+
+- **去掉维护提示**：实现官方客户端的 FBK1 加密鉴权（`Authorization: Bearer fbk1...`）。根因是裸 `Bearer sk-` 被网关判成非官方客户端，与客户端版本 / 普通请求头无关。同一条 `gpt-6.2-sol` 请求改走 FBK1 后，非流式与流式回复都不再带 `### 💡 Tip: ...stop receiving maintenance...`（真实账号实测）。
+- **FBK1 链路**：`POST /api/desktop/key-encryption/public-key` 取 RSA 公钥（HMAC-SHA256 签名 + AES-256-GCM 信封）→ 每请求 RSA-OAEP(SHA-256) 包 CEK、AES-256-GCM 生成 60 秒 token；公钥缓存到过期前 2 分钟，401 时先换公钥重试。
+- **不拖垮聊天**：没有邮箱（例如只导入 `sk-` key）或公钥接口失败时，自动回退裸 `Bearer sk-`；这类账号仍会看到维护提示。
+- **登录/续期**把 `email` 写进 `metadata`；老账号的 `accountId` 本身就是邮箱，也能直接走 FBK1。
+- **FBK1 健壮性**：连续两次 401 后用同一把 sk- key 回退裸 Bearer 并临时禁用 FBK1 5 分钟；公钥 PEM 用 `createPublicKey` 校验、接口超时 3 秒、用户取消不触发冷却、sessionId 按账号稳定。
+- **导入修复**：同一账号分行写时合并缺失字段；支持只有 `refresh_token` 的行；凭据密钥缺失时先试明文；`maxConcurrency` 非整数不再崩；本地导入回退并行且响应取消。
+- **浏览器登录**：修复注册表路径反斜杠被模板吃掉（非标准安装的 Chrome 现在能查到）；拒绝相对路径；CDP 进程退出/端口被禁用时快速失败；`authorize` 的取消信号贯通到 exchange；关闭时清理 CDP 定时器。
+- **安全/清理**：所有 `errorText` 统一 redact；图片等非文本 part 参与 `prompt_cache_key`；签到检查并发合并；删除死 passphrase 尝试、无用 `.gitignore` 规则与 FBK1 `invalidate` 回调。
+- 测试 70 → 94；版本 0.1.9。
+
 ## 0.1.8 — 2026-11-23
 
 - **长会话**：给 `/chat/completions` 注入稳定的 `prompt_cache_key`（`model + system + 第一条 user`，`fbc-<sha1:24>`）；客户端自带的不覆盖，`MAGPIE_FLOATBOAT_CACHE=0` 可关闭。

@@ -20,15 +20,12 @@ export function promptCacheKey(parsed) {
     const role = message?.role
     if (role !== "system" && role !== "developer" && role !== "user") continue
     const content = message?.content
-    const text =
-      typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
-          : ""
+    // 字符串保持原文；数组要连图片 / 工具调用等非文本 part 一起算，
+    // 否则两个只有图片不同的会话会算出同一个 key
+    const serialized = typeof content === "string" ? content : JSON.stringify(content ?? "")
     // 每条消息取全文摘要，避免长 system 把第一条 user 挤出 seed（不同会话会撞 key）
-    const digest = createHash("sha1").update(text).digest("hex").slice(0, 16)
-    parts.push(`${role}:${text.length}:${digest}`)
+    const digest = createHash("sha1").update(serialized).digest("hex").slice(0, 16)
+    parts.push(`${role}:${serialized.length}:${digest}`)
     if (role === "user") break
   }
 

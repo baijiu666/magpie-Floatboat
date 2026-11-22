@@ -54,6 +54,14 @@ test("JSON 值里有 | 不会被当成 access|refresh；refresh-only 不互相�
   assert.deepEqual(rows.entries.map((e) => e.refresh), ["r1", "r2"])
 })
 
+test("同一个账号分行写时合并缺字段，而不是后一条丢掉", () => {
+  const { entries } = parseCredentialBlob(
+    ['{"access":"a","refresh":"r"}', '{"access":"a","apiKey":"sk-a"}', '{"refresh":"r","apiKey":"sk-b"}'].join("\n"),
+  )
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries[0], { access: "a", refresh: "r", apiKey: "sk-a", code: "", state: "" })
+})
+
 test("mapLimit 保持顺序且不超并发", async () => {
   let active = 0
   let peak = 0
@@ -66,6 +74,10 @@ test("mapLimit 保持顺序且不超并发", async () => {
   })
   assert.deepEqual(out, [2, 4, 6, 8, 10, 12])
   assert.ok(peak <= 2)
+})
+
+test("mapLimit 非整数并发不崩", async () => {
+  assert.deepEqual(await mapLimit([1, 2, 3], 2.5, async (n) => n), [1, 2, 3])
 })
 
 test("坏行只报行号，不把原文（可能是 secret）带进错误", async () => {

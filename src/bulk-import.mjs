@@ -95,21 +95,31 @@ export function parseCredentialBlob(input) {
     }
   }
 
-  const seen = new Set()
+  // 同一个账号可能分几行写（access|refresh 一行、sk- 一行）：任意字段相同就合并缺字段。
+  const byField = { code: new Map(), access: new Map(), refresh: new Map(), apiKey: new Map() }
   const unique = []
   for (const entry of entries) {
-    const key = entry.code
-      ? `code:${entry.code}`
-      : entry.access
-        ? `a:${entry.access}`
-        : entry.apiKey
-          ? `k:${entry.apiKey}`
-          : entry.refresh
-            ? `r:${entry.refresh}`
-            : ""
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    unique.push(entry)
+    let existing = null
+    for (const field of ["code", "access", "refresh", "apiKey"]) {
+      if (entry[field]) {
+        existing = byField[field].get(entry[field]) ?? null
+        if (existing) break
+      }
+    }
+    if (!existing) {
+      existing = { ...entry }
+      unique.push(existing)
+      for (const field of ["code", "access", "refresh", "apiKey"]) {
+        if (existing[field]) byField[field].set(existing[field], existing)
+      }
+    } else {
+      for (const field of ["code", "access", "refresh", "apiKey", "state"]) {
+        if (!existing[field] && entry[field]) {
+          existing[field] = entry[field]
+          if (field !== "state") byField[field].set(entry[field], existing)
+        }
+      }
+    }
   }
 
   return { entries: unique, errors }
@@ -119,7 +129,8 @@ export function parseCredentialBlob(input) {
 export async function mapLimit(items, limit, fn) {
   const out = new Array(items.length)
   let next = 0
-  const workers = new Array(Math.max(1, Math.min(limit, items.length))).fill(0).map(async () => {
+  const width = Math.max(1, Math.min(Math.trunc(Number(limit)) || 1, items.length))
+  const workers = new Array(width).fill(0).map(async () => {
     for (;;) {
       const index = next++
       if (index >= items.length) return

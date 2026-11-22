@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { join } from "node:path"
-import { findBrowser, ensureStateInUrl } from "../src/browser-login.mjs"
+import { isAbsolute, win32 } from "node:path"
+import { findBrowser, ensureStateInUrl, registryKeyPaths, HOOK_SOURCE } from "../src/browser-login.mjs"
 
 const WIN_ENV = {
   PROGRAMFILES: "C:\\Program Files",
@@ -11,7 +11,7 @@ const WIN_ENV = {
 }
 
 test("findBrowser：固定路径命中时完全不查注册表", () => {
-  const chrome = join(WIN_ENV.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe")
+  const chrome = win32.join(WIN_ENV.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe")
   let lookups = 0
   const hit = findBrowser({
     platform: "win32",
@@ -41,6 +41,30 @@ test("findBrowser：固定路径都没有时才回退注册表", () => {
   })
   assert.equal(hit?.path, registered)
   assert.ok(lookups > 0, "固定路径落空后应查注册表")
+})
+
+test("注册表键保留 Windows 反斜杠，注入脚本保留转义", () => {
+  assert.deepEqual(registryKeyPaths("chrome.exe", "HKCU"), [
+    "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe",
+    "HKCU\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe",
+  ])
+  assert.ok(HOOK_SOURCE.includes("DEEP = /^(aoe|dsagent):\\/\\//i"))
+})
+
+test("Windows 环境变量缺失时不会用相对路径去 spawn", () => {
+  const seen = []
+  const hit = findBrowser({
+    platform: "win32",
+    env: {},
+    exists: (p) => {
+      seen.push(p)
+      return true
+    },
+    lookup: () => "",
+  })
+  assert.equal(hit, null)
+  assert.deepEqual(seen, [])
+  for (const candidate of seen) assert.ok(isAbsolute(candidate))
 })
 
 test("ensureStateInUrl：缺 state 时补回，已有/非登录页不动", () => {

@@ -7,7 +7,8 @@ const MODALITIES = ["text", "image", "audio", "video", "pdf"]
 test("目录里的模型都能拿到条目，且五个模态键都是布尔", () => {
   const table = staticModelTable()
   const ids = CATALOG.map((m) => m.id)
-  assert.ok(ids.length >= 13)
+  assert.equal(ids.length, 13)
+  assert.equal(new Set(ids).size, 13)
   for (const id of ids) {
     const m = table[id]
     assert.ok(m, `缺模型 ${id}`)

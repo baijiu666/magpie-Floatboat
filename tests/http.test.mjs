@@ -1,7 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { apiFetch } from "../src/http.mjs"
+import { apiFetch, errorText } from "../src/http.mjs"
 import { json, withStubFetch } from "./helpers.mjs"
+
+test("errorText 统一脱敏 sk- / Bearer / JWT / 深链", () => {
+  const text = errorText(
+    new Error("bad sk-abc123 Bearer tok_1 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig aoe://x?code=c"),
+  )
+  assert.equal(/sk-abc123|tok_1|eyJhbGci|aoe:\/\/x/.test(text), false)
+})
 
 test("业务错误里的登录问题映射 401", async () => {
   await withStubFetch(

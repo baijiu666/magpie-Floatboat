@@ -144,6 +144,8 @@ function runWithInput(command, args, input, timeoutMs = 5000) {
       clearTimeout(timer)
       reject(error)
     })
+    // 子进程先退出时写 stdin 会 emit error；不接住会让宿主进程崩掉
+    child.stdin.on("error", () => {})
     child.on("close", (code) => {
       clearTimeout(timer)
       if (code === 0) resolve(out)
@@ -278,6 +280,12 @@ function versionOf(blob) {
   return Buffer.from(blob).subarray(0, 3).toString("ascii")
 }
 
+function decryptGcm(key, nonce, tag, ciphertext) {
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce)
+  decipher.setAuthTag(tag)
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()])
+}
+
 /** 解 v10/v11 密文，返回 Buffer；GCM 用 32 字节 key，CBC 用 16 字节 key */
 function decryptBytes(blob, key) {
   const buf = Buffer.from(blob)
@@ -290,9 +298,7 @@ function decryptBytes(blob, key) {
       const nonce = body.subarray(0, 12)
       const tag = body.subarray(body.length - 16)
       const ciphertext = body.subarray(12, body.length - 16)
-      const decipher = createDecipheriv("aes-256-gcm", key, nonce)
-      decipher.setAuthTag(tag)
-      return Buffer.concat([decipher.update(ciphertext), decipher.final()])
+      return decryptGcm(key, nonce, tag, ciphertext)
     })
   }
   if (key.length === 16 && body.length > 0 && body.length % 16 === 0) {
@@ -363,9 +369,7 @@ export function decryptV2(value, credentialKey) {
   if (!text.startsWith("v2:")) return text
   for (const { nonce, tag, ciphertext } of parseV2(text)) {
     try {
-      const decipher = createDecipheriv("aes-256-gcm", credentialKey, nonce)
-      decipher.setAuthTag(tag)
-      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
+      return decryptGcm(credentialKey, nonce, tag, ciphertext).toString("utf8")
     } catch {}
   }
   return ""
@@ -443,18 +447,20 @@ export function extractAccounts(rows, credentialKey) {
       if (cell.kind === "api" && !apiKey) apiKey = cell.plain
     }
 
-    const accessPlain = access?.kind === "jwt" ? access.plain : jwts[0]
-    if (!accessPlain && !apiKey) continue
-    const key = accessPlain || apiKey
-    if (seen.has(key)) continue
     // 没有明确的 refresh_token 列就不猜：其它 JWT 可能是 id_token
     const refreshPlain = refresh?.kind === "jwt" ? refresh.plain : ""
+    const accessPlain =
+      access?.kind === "jwt" ? access.plain : jwts.find((value) => value !== refreshPlain) || ""
+    if (!accessPlain && !apiKey && !refreshPlain) continue
+
+    const key = accessPlain || apiKey || refreshPlain
+    if (seen.has(key)) continue
 
     seen.add(key)
     accounts.push({ access: accessPlain || "", refresh: refreshPlain, apiKey })
   }
 
-  if (!accounts.length) throw clientImportError("客户端数据库里没有可用的 access_token。请打开 Floatboat 重新登录一次。")
+  if (!accounts.length) throw clientImportError("客户端数据库里没有可用的登录凭据。请打开 Floatboat 重新登录一次。")
   return accounts
 }
 
@@ -490,32 +496,22 @@ function copyDb(module, path, dbBytes, walBytes) {
 let dbSeq = 0
 
 function openDatabase(sqlite, module, dbBytes, walBytes, dbKey) {
-  // 1) raw key（SQLCipher 的 x'…' 语法，客户端用的就是这个）；2) passphrase
-  const attempts = [
-    (path) => {
-      const db = sqlite.open(path)
-      db.exec(`PRAGMA key = "x'${dbKey}'"`)
-      return db
-    },
-    (path) => sqlite.open(path, dbKey),
-  ]
-
-  for (let i = 0; i < attempts.length; i++) {
-    const path = `/floatboat-${++dbSeq}.db`
-    copyDb(module, path, dbBytes, walBytes)
-    let db
+  // 客户端用的是 raw key（SQLCipher 的 x'…' 语法），不是 passphrase
+  const path = `/floatboat-${++dbSeq}.db`
+  copyDb(module, path, dbBytes, walBytes)
+  let db
+  try {
+    db = sqlite.open(path)
+    db.exec(`PRAGMA key = "x'${dbKey}'"`)
+    const rows = db.query("SELECT count(*) AS n FROM sqlite_master")
+    if (Number(rows?.[0]?.n) > 0) return { db, path }
+  } catch {}
+  try {
+    db?.close()
+  } catch {}
+  for (const name of [path, `${path}-wal`, `${path}-shm`]) {
     try {
-      db = attempts[i](path)
-      const rows = db.query("SELECT count(*) AS n FROM sqlite_master")
-      if (Number(rows?.[0]?.n) > 0) return { db, path }
-    } catch {}
-    try {
-      db?.close()
-    } catch {}
-    try {
-      module.FS.unlink(path)
-      module.FS.unlink(`${path}-wal`)
-      module.FS.unlink(`${path}-shm`)
+      module.FS.unlink(name)
     } catch {}
   }
   throw clientImportError("数据库打不开：SQLCipher key 不对，或客户端数据库已损坏。请改用浏览器登录。")
@@ -562,6 +558,10 @@ async function readAccountsFromDir(dataDir, options = {}) {
     }
     const credentialKey = findCredentialKey(metaRows, masterKeys)
     if (!credentialKey) {
+      // 老版本 / 特殊构建可能直接存明文；先按明文解一遍，再报密钥缺失
+      try {
+        return extractAccounts(authRows, null)
+      } catch {}
       throw clientImportError(
         "读不到 Floatboat 的凭据密钥（db_metadata.credential_master_key_v1）。请打开客户端重新登录一次，或改用浏览器登录。",
       )
@@ -572,10 +572,11 @@ async function readAccountsFromDir(dataDir, options = {}) {
       db?.close()
     } catch {}
     if (path) {
-      try {
-        module.FS.unlink(path)
-        module.FS.unlink(`${path}-wal`)
-      } catch {}
+      for (const name of [path, `${path}-wal`, `${path}-shm`]) {
+        try {
+          module.FS.unlink(name)
+        } catch {}
+      }
     }
   }
 }
@@ -591,6 +592,7 @@ async function readClientAccounts(options = {}) {
   const accounts = []
   const errors = []
   for (const dir of dirs) {
+    if (options.signal?.aborted) throw clientImportError("导入已取消")
     try {
       accounts.push(...(await readAccountsFromDir(dir, { ...options, platform })))
     } catch (e) {

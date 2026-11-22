@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FloatboatPlugin } from "../index.mjs"
-import { expiresAt, jwtExpiresIn, uidOf } from "../src/auth.mjs"
+import { completeLogin, expiresAt, jwtExpiresIn, uidOf } from "../src/auth.mjs"
+import { exchangeCode } from "../src/desktop-api.mjs"
 import { json, withStubFetch } from "./helpers.mjs"
 
 test("refresh：上游拒绝 refresh_token 时抛 signIn=expired", async () => {
@@ -43,4 +44,38 @@ test("uid / expires / JWT 剩余时间兜底", () => {
   const left = jwtExpiresIn(`x.${payload}.sig`)
   assert.ok(left >= 118 && left <= 120)
   assert.equal(jwtExpiresIn("opaque-token"), 15 * 60)
+})
+
+test("completeLogin 把 email 写进 metadata（FBK1 取公钥要用）", async () => {
+  await withStubFetch(
+    (url) => {
+      if (url.includes("/api/desktop/user/me")) {
+        return json({ code: 0, data: { user: { id: "u1", email: "user@example.com" } } })
+      }
+      if (url.includes("/api/desktop/newapi/key")) return json({ api_key: "sk-x" })
+      if (url.includes("signup-credits")) return json({ code: 0, data: { claimable: false } })
+      return json({})
+    },
+    async () => {
+      const result = await completeLogin({ accessToken: "tok", refreshToken: "r", expiresIn: 900 })
+      assert.equal(result.metadata.email, "user@example.com")
+      assert.equal(result.metadata.newapiKey, "sk-x")
+      // 等静默领取的 fire-and-forget 请求在桩还生效时结束
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    },
+  )
+})
+
+test("授权码 exchange 的 5xx 不重试（code 是一次性的）", async () => {
+  let hits = 0
+  await withStubFetch(
+    () => {
+      hits++
+      return json({ error: { message: "upstream down" } }, 500)
+    },
+    async () => {
+      await assert.rejects(() => exchangeCode({ code: "one-shot", state: "s" }))
+      assert.equal(hits, 1)
+    },
+  )
 })
