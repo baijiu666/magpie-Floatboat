@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## 0.1.10 — 2026-11-23
+
+修「账号一多，额度卡片就固定一批读不出来」。
+
+- **根因（宿主侧）**：`internal/provider/subscription_usage.go` 的 `fetchSubscriptionUsage`
+  对每个账号各起一个 goroutine、**一次性全部发出**；而 `internal/plugin/host.go` 的
+  `callLimit() = streamBudget/streamWindow + rpcReserve = 128 + 64 = 192`，第 193 个之后的调用
+  当场得到 `too many plugin calls are in flight; try again shortly`，**不排队、不重试**。
+  账号顺序稳定，于是每轮都是同一批失败（本机 441 个卡片里实测 195 个）。
+- **加剧因素**：`GET /api/usage/quotas` 只等 12 秒，单账号读取却允许 20 秒；`apiFetch`
+  默认还带 `retries=2`，最坏 60 秒。
+- **新增 `src/usage-gate.mjs`**：账号级缓存（TTL 6 分钟 + 0–4 分钟抖动）、有界并发、
+  **每分钟刷新预算**（默认 80，防止过期风暴二次打满槽位）、过期先回旧值后台刷新、
+  失败沿用上次成功读数并标「N 分钟前」、磁盘缓存（`~/.cache/magpie/floatboat-quota-cache.json`，
+  重启不再冷启动）、401/403 透传不掩盖登录过期。
+- **单请求 5 秒、不重试**，慢读落成「正在读取」或旧值，而不是 error——
+  宿主按 `q.error !== ""` 计「N 个读取失败」，这两类卡片都不带 error。
+- 环境变量可调：`MAGPIE_FLOATBOAT_USAGE_TTL_MS`、`..._JITTER_MS`、`..._CONCURRENCY`、
+  `..._WAIT_MS`、`..._RETRY_MS`、`..._REFRESH_PER_MINUTE`。
+- 测试 103 项（新增 `tests/usage-gate.test.mjs` 9 项）；版本 0.1.10。
+
 ## 0.1.9 — 2026-11-23
 
 - **去掉维护提示**：实现官方客户端的 FBK1 加密鉴权（`Authorization: Bearer fbk1...`）。根因是裸 `Bearer sk-` 被网关判成非官方客户端，与客户端版本 / 普通请求头无关。同一条 `gpt-6.2-sol` 请求改走 FBK1 后，非流式与流式回复都不再带 `### 💡 Tip: ...stop receiving maintenance...`（真实账号实测）。

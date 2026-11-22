@@ -68,8 +68,8 @@ export async function refreshTokens({ refreshToken, signal }) {
  *   billing {hasActiveSubscription, membershipLevel, planCode, expiresAt, ...}
  * 积分就是 New API 的 quota（credits.source="newapi"）。
  */
-export async function fetchUser(accessToken, { signal } = {}) {
-  const raw = await apiFetch(`${WEB_BASE}/api/desktop/user/me`, { token: accessToken, signal })
+export async function fetchUser(accessToken, { signal, timeoutMs, retries } = {}) {
+  const raw = await apiFetch(`${WEB_BASE}/api/desktop/user/me`, { token: accessToken, signal, timeoutMs, retries })
   const body = unwrap(raw)
   const user = body?.user ?? body
 

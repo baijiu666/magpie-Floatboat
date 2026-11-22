@@ -36,7 +36,10 @@ import { staticModelTable, resolveModelId } from "./src/models.mjs"
 import { promptCacheKey } from "./src/cache-key.mjs"
 import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
-import { buildUsage, usageError } from "./src/usage.mjs"
+import { buildUsage, usageError, usagePending, withStaleNote } from "./src/usage.mjs"
+import { createUsageGate } from "./src/usage-gate.mjs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
 import { importAllFromClient, importFromClient } from "./src/client-import.mjs"
 import { parseCredentialBlob, mapLimit } from "./src/bulk-import.mjs"
@@ -85,6 +88,16 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
   const importDirs = options?.importDirs ?? []
   const failedResult = (e) => ({ type: "failed", error: errorText(e) })
   const importConcurrency = Math.max(1, Math.min(4, maxConcurrency))
+
+  // 账号额度读取闸门（见 src/usage-gate.mjs）：宿主把每个账号的 usage 同时调起，
+  // 整页只等 12 秒，账号一多队尾必然被截断成「读取失败」。缓存 + 有界并发 +
+  // 过期先回旧值 + 每分钟刷新预算 + 磁盘缓存，把慢表现为旧读数而不是错误。
+  const quotaGate = createUsageGate({
+    ttlMs: 360_000,
+    jitterMs: 240_000,
+    refreshPerMinute: 80,
+    persistPath: join(homedir(), ".cache", "magpie", "floatboat-quota-cache.json"),
+  })
 
   return {
     // ═══ ① 声明 provider 与静态模型表 ══════════════════════════════
@@ -448,17 +461,30 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         if (!token && auth?.metadata?.newapiKey) return usageError("该账号只有 sk- key，无法查询积分")
         if (!token) return usageError("Floatboat 未登录")
 
-        try {
-          const user = await fetchUser(token, { signal: opts?.signal })
-          return buildUsage(user, { accountId: auth?.accountId })
-        } catch (e) {
-          if (e?.status === 401) {
-            return usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" })
-          }
-          return usageError(errorText(e))
+        // 单账号读取压到 5 秒、不重试：宿主整页只等 12 秒，默认的 20 秒 × 3 次
+        // 会把一次慢读放大成一次「读取失败」（见 src/usage-gate.mjs）。
+        const key = String(auth?.uid || auth?.accountId || token)
+        const read = await quotaGate.read(
+          key,
+          opts ?? {},
+          () => fetchUser(token, { timeoutMs: 5_000, retries: 0 }),
+          (e) => e?.status === 401 || e?.status === 403,
+        )
+
+        if (read.fatal) {
+          return read.error?.status === 401
+            ? usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" })
+            : usageError(errorText(read.error))
         }
-      },
-    },
+        if (read.aborted) return usagePending("刷新已取消，稍后自动重试")
+        if (read.cooling) return usagePending("上次读取失败，稍后自动重试")
+        if (read.pending) return usagePending()
+        if (read.value !== undefined) {
+          const card = buildUsage(read.value, { accountId: auth?.accountId })
+          return read.stale ? withStaleNote(card, read.at) : card
+        }
+        return usageError(errorText(read.error))
+      },    },
 
     // ═══ ⑥ 每账号的模型目录 ═══════════════════════════════════════
     provider: {

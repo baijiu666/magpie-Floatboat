@@ -46,6 +46,34 @@ export function buildUsage(user, { accountId } = {}) {
   }
 }
 
+/**
+ * 还在读、或排队没轮到的占位卡片。
+ *
+ * 不能用 error：宿主的「N 个读取失败」按 `q.error !== ""` 计数
+ * （internal/gui/assets/quotaall.js: read = subs.filter(q => !q.error && ...)），
+ * 一条 error 就会被算成「读不出来」。这里给一条 aside 文本窗口——宿主
+ * 不当占比、也不计失败，下一轮刷新读到真值就换掉。
+ */
+export function usagePending(display = "额度正在读取，稍后自动刷新") {
+  return {
+    windows: [{ name: "积分", used: 0, aside: true, display, unit: "积分" }],
+  }
+}
+
+/**
+ * 沿用上一次成功读数时，补一行说明它有多旧。
+ *
+ * 宿主会给返回的读数打上「刚刚读过」的时间（host.js: readNow），不说明的话
+ * 一个几分钟前的余额会被当成实时值算「约每天 $x」。aside 行只作文本展示。
+ */
+export function withStaleNote(u, at, now = Date.now()) {
+  const mins = Math.max(1, Math.round((now - at) / 60_000))
+  return {
+    ...u,
+    windows: [...(u.windows ?? []), { name: "积分", used: 0, aside: true, display: `额度为 ${mins} 分钟前的读数，正在重试`, unit: "积分" }],
+  }
+}
+
 /** 拿不到账号信息时的兜底卡片（不要甩 JWT / 堆栈给用户看） */
 export function usageError(message, { signIn } = {}) {
   return {
