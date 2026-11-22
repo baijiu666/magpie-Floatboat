@@ -74,6 +74,12 @@ node scripts/login-accounts.mjs --out accounts.jsonl --count 5 --yes  # 连续�
 
 逐条追加写文件，Ctrl+C 随时停；已经登上的不会丢。跑完在 magpie「导入账号」选 `accounts.jsonl`。
 
+> **Windows 双击版**：直接双击 `scripts\login-accounts.cmd`。会自动找 Node、必要时装依赖、把结果存到桌面 `accounts.jsonl`，结束后打开所在文件夹。
+
+### 导出账号（Windows 双击）
+
+双击 `scripts\export-accounts.cmd` 即可；也可以把某个客户端数据文件夹**拖到这个 .cmd 上**，它会把该目录当作额外数据源扫描。输出同样在桌面 `accounts.jsonl`。
+
 ## 自检
 
 ```bash

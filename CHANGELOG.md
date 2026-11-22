@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 0.1.12 — 2026-11-23
+
+- **Windows 双击脚本**：`scripts/login-accounts.cmd`、`scripts/export-accounts.cmd`，不用碰命令行。
+  - 自动找 `node`（PATH → `%ProgramFiles%\nodejs` → `%LOCALAPPDATA%\Programs\nodejs`）；
+  - 缺 `node_modules` 时尝试 `npm install --omit=dev`；
+  - 默认输出到桌面 `accounts.jsonl`，结束后在资源管理器里定位该文件；
+  - `export-accounts.cmd` 支持把文件夹拖上去当作额外数据目录。
+- 无逻辑改动（版本号 bump 仅为让宿主重新打包，见 AGENTS.md）。
+
 ## 0.1.11 — 2026-11-23
 
 - **批量浏览器登录脚本** `scripts/login-accounts.mjs`：给「每个号都要收验证码 / 走 Google」的场景用。

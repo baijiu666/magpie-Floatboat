@@ -1,0 +1,6 @@
+* text=auto
+*.cmd -text
+*.ps1 -text
+*.mjs text eol=lf
+*.md text eol=lf
+*.json text eol=lf
