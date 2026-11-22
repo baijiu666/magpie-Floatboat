@@ -114,27 +114,3 @@ function extractApiKey(raw) {
   }
   return null
 }
-
-/**
- * 查询新手奖励领取状态（GET 与领取同路径）。
- *
- * 实测（2026-11-21，新账号）返回：
- *   {campaignKey, stepKey:"day_1", status:"granted", claimable:false, amount:200,
- *    mode:"automatic", startsAt, endsAt, title, message, ...}
- *   · claimable = true  → 现在就能领
- *   · endsAt           → 下一步（次日 300）的可领时间（注册满 24h，不是按自然日）
- */
-export async function getSignupCreditClaimStatus(accessToken, { signal } = {}) {
-  const body = unwrap(
-    await apiFetch(`${WEB_BASE}/api/v1/users/me/newapi/signup-credits/claim`, {
-      token: accessToken,
-      signal,
-    }),
-  )
-  // 只取领取决策要用的三个字段；其余（stepKey/status/mode/title…）插件不消费。
-  return {
-    claimable: body?.claimable === true,
-    amount: numberOrNull(body?.amount),
-    endsAt: typeof body?.endsAt === "string" ? body.endsAt : null,
-  }
-}

@@ -5,14 +5,14 @@ import { FloatboatPlugin } from "../index.mjs"
 
 const METHODS = ["config", "auth", "provider"]
 
-test("钩子清单里只暴露契约里有的，chat.headers 故意不实现", async () => {
+test("钩子清单里只暴露契约里有的，chat.headers / checkin 故意不实现", async () => {
   const p = await FloatboatPlugin({}, {})
   for (const k of METHODS) assert.ok(p[k], `缺 ${k}`)
   assert.equal("chat.headers" in p, false, "没有头要加，声明了宿主每请求白跑一次 infoOf")
   assert.equal(typeof p.auth.refresh, "function")
   assert.equal(typeof p.auth.loader, "function")
   assert.equal(typeof p.auth.usage, "function")
-  assert.equal(typeof p.auth.checkin, "function")
+  assert.equal("checkin" in p.auth, false, "新手积分不是每日签到，不能给宿主画「立即签到」")
   assert.equal(typeof p.provider.models, "function")
   assert.equal(p.provider.id, "floatboat")
 })
@@ -74,15 +74,6 @@ test("粘贴回调那条：method = code，callback 认 code/state", async () =>
   assert.equal(a.opened, true)
   const bad = await a.callback("这不是链接")
   assert.equal(bad.type, "failed")
-})
-
-test("checkin 钩子：返回值里不能漏内部字段（raw），outcome 必须是契约六值之一", async () => {
-  const p = await FloatboatPlugin({}, {})
-  const r = await p.auth.checkin(async () => ({ access: "" }), "floatboat")
-  assert.equal(r.outcome, "failed")
-  assert.equal("raw" in r, false)
-  const ok = new Set(["claimed", "done", "ineligible", "inactive", "captcha", "failed"])
-  assert.ok(ok.has(r.outcome))
 })
 
 test("usage：未登录时给 error + signIn，不抛栈", async () => {

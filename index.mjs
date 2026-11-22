@@ -15,23 +15,26 @@
 // 不注入任何官方系统提示词 —— 网关只做模型转发，system 是宿主自己写的那一份。
 //
 // ═══════════════════════════════════════════════════════════════════════
-// 钩子清单（7 个实现 + 1 个故意不实现）
+// 钩子清单（6 个实现 + 1 个故意不实现）
 // ═══════════════════════════════════════════════════════════════════════
 //   ① config         声明 provider 与静态模型表
 //   ② auth.methods   浏览器登录 / 粘贴回调 / 粘贴 token
 //   ③ auth.refresh   refresh_token 续期
 //   ④ auth.loader    请求接管（转发到网关）
 //   ⑤ auth.usage     积分余额
-//   ⑥ auth.checkin   领取新手积分（首日 200 / 次日 300）
-//   ⑦ provider.models 每账号的模型目录
-//   （⑧ chat.headers 不实现：没有头要加，声明了只会让宿主每请求多跑一遍 infoOf）
+//   ⑥ provider.models 每账号的模型目录
+//   （⑦ chat.headers 不实现：没有头要加，声明了只会让宿主每请求多跑一遍 infoOf）
+//
+//   auth.checkin 也**故意不实现**：新手积分是注册后的两笔一次性奖励，不是每日签到。
+//   实现了宿主就会在每个账号旁画「立即签到」，而它根本不可能反复触发。改为在登录和
+//   token 续期时静默领取（src/signup-credits.mjs）。
 
 import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE } from "./src/config.mjs"
 import { staticModelTable, resolveModelId } from "./src/models.mjs"
 import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
-import { claimSignupCredits } from "./src/checkin.mjs"
+import { claimSignupCredits } from "./src/signup-credits.mjs"
 import { accountLabelOf, buildSignInUrl, loginWithCode, newState, tokenOf } from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser, parseCallback } from "./src/browser-login.mjs"
 import { errorResponse } from "./src/http.mjs"
@@ -215,12 +218,17 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             newapiKey = ""
           }
 
+          const uid = user?.id || uidOf(auth)
+
+          // 新手积分：续期时顺带查一次，可领就领（不暴露签到入口）
+          void claimSignupCredits({ accessToken: tokens.accessToken, log: (m) => console.log(m) })
+
           return {
             access: tokens.accessToken,
             refresh: tokens.refreshToken,
             expires: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : 0,
             accountId: user ? accountLabelOf(user) : auth?.accountId,
-            uid: user?.id || uidOf(auth),
+            uid,
             metadata: {
               ...(auth?.metadata || {}),
               ...(newapiKey ? { newapiKey } : {}),
@@ -337,31 +345,9 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           return usageError(String(e?.message ?? e))
         }
       },
-
-      // ═══ ⑥ 积分（新手首日/次日奖励）══════════════════════════════
-      //
-      // 契约只读 {outcome, credit, streak, message, until}；outcome 必须是
-      // claimed / done / ineligible / inactive / captcha / failed 之一，
-      // 别的字符串会被宿主改写成 failed。所以 outcome 由 src/checkin.mjs 直接产出，
-      // 这里只负责把内部调试字段（raw）挡在返回值外面。
-      async checkin(getAuth, _provider) {
-        const auth = await getAuth()
-        const token = tokenOf(auth)
-        if (!token) return { outcome: "failed", message: "Floatboat 未登录" }
-        try {
-          const { raw: _raw, ...out } = await claimSignupCredits(token, {
-            refreshToken: auth?.refresh,
-            uid: uidOf(auth),
-            log: (m) => console.log(m),
-          })
-          return out
-        } catch (e) {
-          return { outcome: "failed", message: String(e?.message ?? e) }
-        }
-      },
     },
 
-    // ═══ ⑦ 每账号的模型目录 ═══════════════════════════════════════
+    // ═══ ⑥ 每账号的模型目录 ═══════════════════════════════════════
     provider: {
       id: PROVIDER,
 
@@ -375,7 +361,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       },
     },
 
-    // ⑧ chat.headers —— **故意不实现**。
+    // ⑦ chat.headers —— **故意不实现**。
     // 只要 hooks 里有这个函数，宿主每个请求都会先 infoOf(provider) 再调一遍；
     // 而网关不认 magpie 的会话头，我们没有任何头要加，实现了就是纯白跑。
   }

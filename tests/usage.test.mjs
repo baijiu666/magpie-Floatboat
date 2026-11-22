@@ -2,23 +2,30 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildUsage, usageError } from "../src/usage.mjs"
 
-test("有积分时出钱包型窗口（balance + unit，不带 used/limit）", () => {
+test("有积分时出进度条窗口（used/amount/limit/unit）", () => {
   const u = buildUsage(
     { credits: 200, membershipLevel: "free", hasActiveSubscription: false, email: "a@b.c" },
     { accountId: "a@b.c" },
   )
   assert.equal(u.plan, "Free")
-  // 顶层不再给 balance：它和窗口余额会渲染成两条重复信息（截图确认）
   assert.equal(u.balance, undefined)
   assert.equal(u.windows.length, 1)
-  // 窗口 balance 宿主走 typeof === "number"，只认数字
-  assert.equal(typeof u.windows[0].balance, "number")
-  assert.equal(u.windows[0].balance, 200)
-  assert.equal(u.windows[0].unit, "积分")
-  // 钱包型窗口不能带 used/limit，否则会渲染成假进度条
-  assert.equal(u.windows[0].used, undefined)
-  assert.equal(u.windows[0].limit, undefined)
-  assert.equal(u.windows[0].aside, undefined)
+  const w = u.windows[0]
+  assert.equal(w.name, "积分")
+  assert.equal(w.unit, "积分")
+  assert.equal(w.limit, 500)
+  assert.equal(w.amount, 300)
+  assert.equal(w.used, 60)
+  assert.equal(w.balance, undefined)
+  assert.equal(w.aside, undefined)
+})
+
+test("474 按 500 算剩余；超过 500 时用余额当分母", () => {
+  const w474 = buildUsage({ credits: 474 }).windows[0]
+  assert.deepEqual({ used: w474.used, amount: w474.amount, limit: w474.limit }, { used: 5, amount: 26, limit: 500 })
+
+  const w700 = buildUsage({ credits: 700 }).windows[0]
+  assert.deepEqual({ used: w700.used, amount: w700.amount, limit: w700.limit }, { used: 0, amount: 0, limit: 700 })
 })
 
 test("上游没说余额时不报 0，给一条 aside 文本窗口", () => {

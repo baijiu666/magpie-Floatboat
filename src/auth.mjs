@@ -5,11 +5,12 @@
 //   2. 网页登录后回跳 aoe://…?code=&state=（自定义协议）
 //   3. POST /api/desktop/auth/exchange {code,state,deviceId} → access_token + refresh_token
 //   4. GET  /api/desktop/user/me     → 账号 + 积分
-//   5. GET  /api/desktop/newapi/key  → 模型网关的 sk- key
+//   5. POST /api/desktop/newapi/key  → 模型网关的 sk- key
 
 import { randomUUID } from "node:crypto"
 import { SIGN_IN_PATH, WEB_BASE } from "./config.mjs"
 import { exchangeCode, fetchNewApiKey, fetchUser, newDeviceId } from "./desktop-api.mjs"
+import { claimSignupCredits } from "./signup-credits.mjs"
 
 /** 拼登录页地址 */
 export function buildSignInUrl(state) {
@@ -54,6 +55,9 @@ async function completeLogin(tokens, { signal } = {}) {
 
   // uid 是厂商侧的账号身份（宿主只认 string，见契约 uidOf）
   const uid = String(user?.id || user?.email || "").trim() || randomUUID()
+
+  // 新手积分：登录时静默查一次，可领就领（不暴露签到入口）
+  void claimSignupCredits({ accessToken: tokens.accessToken, log: (m) => console.log(m) })
 
   return {
     type: "success",

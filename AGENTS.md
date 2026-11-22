@@ -4,7 +4,7 @@
 
 把 Floatboat 桌面端背后的 New API 网关接进 magpie。只有一个 provider：`floatboat`。
 
-`index.mjs` 只做装配（七个钩子；`chat.headers` 故意不实现），实现全在 `src/`。
+`index.mjs` 只做装配（六个钩子；`chat.headers` / `checkin` 故意不实现），实现全在 `src/`。
 
 ## 事实边界（改之前先看这一段）
 
@@ -27,7 +27,7 @@
 
 - **不打印 secret**：`sk-`、`access_token`、`refresh_token`、`aoe://…?code=` 一律 redact。
 - **不静默降级**：拿不到 key 就抛 401 / 明确错误，不要拿空 key 去打网关。
-- **不假装签到成功**：`outcome` 只用契约六值；拿不到结论时回传上游原话，不编成功。
+- **不暴露签到入口**：新手积分是注册后的两笔一次性奖励，不是每日签到；不实现 `auth.checkin`，只在登录/续期时静默领取。
 - **不注入系统提示词**：网关只做转发，system 由宿主决定。
 - **模型表永远不能空**：`config` 钩子在未登录时也要有内容。
 - **五个模态键必须显式写布尔**：省略 `image` ≠ 不支持图片。
@@ -36,7 +36,7 @@
 ## 目录
 
 ```
-index.mjs            七个钩子的装配
+index.mjs            六个钩子的装配
 src/config.mjs       上游事实（URL / SDK / UA / 图标）
 src/models.mjs       模型目录 + magpie 条目
 src/http.mjs         fetch 封装（超时 / 重试 / 错误归一 / JSON Response）
@@ -44,8 +44,8 @@ src/desktop-api.mjs  floatboat.ai 的桌面端接口
 src/auth.mjs         登录编排（拼 state → 换 token → 补齐账号）
 src/browser-login.mjs 受控 Chromium + CDP 截深链
 src/gateway.mjs      sk- key 管理 + 聊天转发
-src/usage.mjs        积分 → usage 卡片
-src/checkin.mjs      新手积分领取 + 到点自动领取
+src/usage.mjs        积分 → usage 进度条
+src/signup-credits.mjs 新手积分静默领取（登录/续期检查）
 ```
 
 ## 定义完成
