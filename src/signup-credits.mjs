@@ -39,12 +39,13 @@ export async function claimSignupCredits({ accessToken, uid, log } = {}) {
       const status = unwrap(await request(accessToken))
       if (status?.claimable) {
         const body = unwrap(await request(accessToken, "POST"))
-        const credit =
-          numberOrNull(body?.creditBalance?.remainingCredits) ??
-          numberOrNull(body?.creditsAmount) ??
-          numberOrNull(body?.amount)
-        log?.(`[floatboat] 新手积分已领取${credit !== null ? `：${credit}` : ""}`)
-        nextCheck.set(key, now + 24 * HOUR)
+        const credit = numberOrNull(body?.creditsAmount) ?? numberOrNull(body?.amount)
+        const balance = numberOrNull(body?.creditBalance?.remainingCredits)
+        const detail = credit !== null ? `：${credit}` : balance !== null ? `，当前余额 ${balance}` : ""
+        log?.(`[floatboat] 新手积分已领取${detail}`)
+        // 首日领完后按下一次开放时间去查，不能固定睡 24h 而错过次日奖励
+        const nextAt = Date.parse(body?.endsAt)
+        nextCheck.set(key, Number.isFinite(nextAt) ? Math.max(now, nextAt) + 2000 : now + 24 * HOUR)
         return
       }
 

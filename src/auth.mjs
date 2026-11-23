@@ -71,12 +71,27 @@ export function accountLabelOf(user) {
  */
 export async function completeLogin(tokens, { signal } = {}) {
   let session = tokens
+  const abortIfCancelled = () => {
+    if (signal?.aborted) throw signal.reason ?? new DOMException("登录已取消", "AbortError")
+  }
+  abortIfCancelled()
+
+  let profileError = null
 
   const loadProfile = async (current) => {
     const [user, key] = await Promise.all([
-      fetchUser(current.accessToken, { signal }).catch(() => null),
-      fetchNewApiKey(current.accessToken, { signal }).catch(() => ""),
+      fetchUser(current.accessToken, { signal }).catch((e) => {
+        if (e?.name === "AbortError" || signal?.aborted) throw e
+        profileError = e
+        return null
+      }),
+      fetchNewApiKey(current.accessToken, { signal }).catch((e) => {
+        if (e?.name === "AbortError" || signal?.aborted) throw e
+        profileError = e
+        return ""
+      }),
     ])
+    abortIfCancelled()
     return { user, key }
   }
 
@@ -89,11 +104,18 @@ export async function completeLogin(tokens, { signal } = {}) {
       session = await refreshTokens({ refreshToken: session.refreshToken, signal })
       profile = await loadProfile(session)
       if (!profile.key) profile.key = firstKey
-    } catch {}
+    } catch (e) {
+      if (e?.name === "AbortError") throw e
+    }
   }
+  abortIfCancelled()
 
   const user = profile.user
   const newapiKey = profile.key
+  if (!user && !newapiKey) {
+    // 不允许把无效凭据先入账、等聊天才失败；刷新/资料/key 都没有成功结果
+    throw profileError ?? new Error("Floatboat 登录失败：无法获取账号资料和模型网关 key")
+  }
   const tail = session.accessToken ? session.accessToken.slice(-8) : ""
   // uid 是厂商侧的账号身份（宿主只认 string，见契约 uidOf）
   const uid = String(user?.id || user?.email || "").trim() || (tail ? `tok_${tail}` : randomUUID())

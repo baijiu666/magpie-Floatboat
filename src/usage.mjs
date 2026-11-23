@@ -1,13 +1,8 @@
-// src/usage.mjs —— 积分进度条
+// src/usage.mjs —— 积分余额
 //
-// 上游 user/me 只给 credits.remainingCredits（余额），没有总额。这里用新手奖励的
-// 500（首日 200 + 次日 300）当分母，算出已用和百分比；余额高于 500 时以余额为
-// 分母，避免负的已用。这个分母是已知的新手总额，不是厂商下发的总额；账号有其他
-// 额度来源时进度条会偏低，但不会报错。
-//
-// magpie 窗口字段：used 是百分比 0–100，amount 是已用数量，limit 是总量，unit 是单位。
-
-const SIGNUP_TOTAL = 500
+// 上游 user/me 只给 credits.remainingCredits（余额），没有总额或已用量。
+// 用钱包窗口上报真实余额：宿主按同 provider、同单位的余额多少选账号，
+// 余额 <= 0 时把账号视为耗尽。不能把新手奖励 500 当作总额来编造已用百分比。
 
 const LEVEL_LABEL = {
   free: "Free",
@@ -31,9 +26,7 @@ export function buildUsage(user, { accountId } = {}) {
   if (credits === null) {
     windows = [{ name: "积分", used: 0, aside: true, display: "上游没有返回余额", unit: "积分" }]
   } else {
-    const limit = Math.max(SIGNUP_TOTAL, credits)
-    const amount = limit - credits
-    windows = [{ name: "积分", used: Math.round((amount / limit) * 100), amount, limit, unit: "积分" }]
+    windows = [{ name: "积分", used: 0, balance: credits, unit: "积分" }]
   }
 
   const level = LEVEL_LABEL[String(user?.membershipLevel || "").toLowerCase()] ?? null

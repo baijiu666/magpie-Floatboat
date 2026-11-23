@@ -125,16 +125,17 @@ const DPAPI_SCRIPT = [
 
 let dpapiEncoded = null
 
-/** 跑一个需要 stdin 的命令（DPAPI 脚本），异步、5s 超时 */
+/** 跑一个需要 stdin 的命令（DPAPI 脚本），异步、超时后等子进程退出 */
 function runWithInput(command, args, input, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })
     let out = ""
+    let timedOut = false
     const timer = setTimeout(() => {
+      timedOut = true
       try {
         child.kill()
       } catch {}
-      reject(new Error("timeout"))
     }, timeoutMs)
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk) => {
@@ -148,7 +149,8 @@ function runWithInput(command, args, input, timeoutMs = 5000) {
     child.stdin.on("error", () => {})
     child.on("close", (code) => {
       clearTimeout(timer)
-      if (code === 0) resolve(out)
+      if (timedOut) reject(new Error("timeout"))
+      else if (code === 0) resolve(out)
       else reject(new Error(`exit ${code}`))
     })
     child.stdin.end(input)
@@ -596,6 +598,7 @@ async function readClientAccounts(options = {}) {
     try {
       accounts.push(...(await readAccountsFromDir(dir, { ...options, platform })))
     } catch (e) {
+      if (options.signal?.aborted) throw e
       errors.push(e)
     }
   }

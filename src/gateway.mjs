@@ -17,6 +17,10 @@ import { errorResponse, errorText, jsonResponse, redact, timeoutSignal } from ".
 
 /** uid → { key, at } */
 const keyCache = new Map()
+/** uid → 正在重取的 key；同账号并发 401 只换一次 */
+const keyInflight = new Map()
+/** uid → key 刷新代际；作废旧任务不能覆盖较新的 key */
+const keyGenerations = new Map()
 
 /** uid → FBK1 禁用截止时间（连续两次 FBK1 401、但裸 Bearer 可用时设置） */
 const fbk1Off = new Map()
@@ -63,7 +67,11 @@ export function keyFromAuth(auth) {
 }
 
 export function invalidateKey(uid) {
-  if (uid) keyCache.delete(String(uid))
+  if (uid) {
+    keyCache.delete(String(uid))
+    keyInflight.delete(String(uid))
+    keyGenerations.set(String(uid), (keyGenerations.get(String(uid)) ?? 0) + 1)
+  }
 }
 
 /**
@@ -90,9 +98,22 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
     })
   }
 
-  const key = await fetchNewApiKey(token)
-  keyCache.set(uid, { key, at: Date.now() })
-  return key
+  const running = keyInflight.get(uid)
+  if (running) {
+    keyCache.delete(uid)
+    return running
+  }
+  const generation = keyGenerations.get(uid) ?? 0
+  const task = fetchNewApiKey(token).then((key) => {
+    if ((keyGenerations.get(uid) ?? 0) === generation) keyCache.set(uid, { key, at: Date.now() })
+    return key
+  })
+  keyInflight.set(uid, task)
+  try {
+    return await task
+  } finally {
+    if (keyInflight.get(uid) === task) keyInflight.delete(uid)
+  }
 }
 
 /**
@@ -173,23 +194,26 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     invalidateKey(effective?.uid || effective?.accountId || auth?.uid || auth?.accountId)
     try {
       key = await ensureNewApiKey({ ...effective, metadata: { ...(effective?.metadata || {}), newapiKey: "" } }, { force: true })
-      ;({ res, authz } = await send(key))
-      // 新 key 仍被 FBK1 拒，但裸 Bearer 能用：临时关掉 FBK1，先保住聊天
-      if (isAuthFailure(res) && authz.usesFbk1) {
-        await discardResponse(res)
-        ;({ res, authz } = await send(key, { useFbk1: false }))
-        if (!isAuthFailure(res)) {
-          fbk1Off.set(cacheKeyOf(currentAuth), Date.now() + FBK1_OFF_MS)
-        }
-      }
     } catch (e) {
+      const expired = e?.status === 400 || e?.status === 401 || e?.status === 403
+      const status = expired ? 401 : e?.status || 502
       return errorResponse(
-        401,
+        status,
         `模型网关鉴权失败，且无法重取 key：${redact(errorText(e))}`,
-        "authentication_error",
-        "sign_in_required",
-        { "x-magpie-sign-in": "expired" },
+        expired ? "authentication_error" : "upstream_error",
+        expired ? "sign_in_required" : e?.code || "key_refresh_failed",
+        expired ? { "x-magpie-sign-in": "expired" } : {},
       )
+    }
+    // 重试请求的错误保持原始取消/网络分类，不误写成“重取 key 失败”
+    ;({ res, authz } = await send(key))
+    // 新 key 仍被 FBK1 拒，但裸 Bearer 能用：临时关掉 FBK1，先保住聊天
+    if (isAuthFailure(res) && authz.usesFbk1) {
+      await discardResponse(res)
+      ;({ res, authz } = await send(key, { useFbk1: false }))
+      if (!isAuthFailure(res)) {
+        fbk1Off.set(cacheKeyOf(currentAuth), Date.now() + FBK1_OFF_MS)
+      }
     }
   }
 

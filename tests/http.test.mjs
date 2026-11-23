@@ -50,3 +50,12 @@ test("HTTP 400 不重试、不映射成 401", async () => {
     },
   )
 })
+
+test("调用方取消保持 AbortError，不包装成网络错误", async () => {
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    () => apiFetch("https://example.invalid/api", { signal: controller.signal }),
+    (e) => e?.name === "AbortError" && e?.code !== "network_error",
+  )
+})

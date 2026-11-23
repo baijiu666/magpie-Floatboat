@@ -120,9 +120,23 @@ function toModelEntry(m) {
   }
 }
 
-const TEMPLATE = Object.fromEntries(CATALOG.map((m) => [m.id, toModelEntry(m)]))
+// 13 个模型很小；冻结模板防调用方原地改坏后续账号的表
+const TEMPLATE = Object.fromEntries(
+  CATALOG.map((m) => {
+    const entry = toModelEntry(m)
+    for (const value of Object.values(entry)) {
+      if (value && typeof value === "object") {
+        for (const nested of Object.values(value)) {
+          if (nested && typeof nested === "object") Object.freeze(nested)
+        }
+        Object.freeze(value)
+      }
+    }
+    return [m.id, Object.freeze(entry)]
+  }),
+)
 
-/** config 钩子用的静态表（未登录时也要有内容）；外层每次新建，条目复用 */
+/** config 钩子用的静态表（未登录时也要有内容）；外层每次新建，模板不可变 */
 export function staticModelTable() {
   return { ...TEMPLATE }
 }

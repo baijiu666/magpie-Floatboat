@@ -156,6 +156,8 @@ export async function apiFetch(url, o = {}) {
       return body
     } catch (e) {
       if (e instanceof ApiError) throw e
+      // 调用方取消不是网络故障，不能包装后让登录/导入把它吞掉
+      if (signal?.aborted) throw signal.reason ?? e
       const code = e?.cause?.code || e?.code || ""
       const retryable = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR/.test(String(code))
       if (attempt < retries && retryable) {

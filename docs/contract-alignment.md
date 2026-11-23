@@ -77,7 +77,7 @@
 |---|---|
 | **契约**（`usageOf` 原文） | 顶层 `balance` 走 `text(u.balance)` —— **只认字符串**，数字会被丢成 `""`；窗口 `used` 现在是 `w?.used == null ? null : num(...)` —— **`null` = 没说**（不是 0）；窗口 `balance` 是 `typeof === "number"` —— **只认数字**，且契约注释写明：`sent without used, it is no share, yet routing knows the account and puts the one with the most left first among the provider's accounts in the same unit (#3950)`；`error` 会顶掉 windows；`signIn` 只认 `expired/kept/renewed`。 |
 | **原状** | 顶层 `balance` 给的是**数字** → 被丢掉；窗口多了个契约里没有的 `note`；上游没给余额时写 `balance: 0`（= 谎报「钱包空了」）。 |
-| **现在** | 窗口是进度条 `{name:"积分", used:<0–100>, amount:<已用>, limit:<总量>, unit:"积分"}`；分母取新手两笔总额 500，余额高于 500 时用余额，避免负的已用。不写顶层 `balance`。上游没给余额时输出 `{used:0, aside:true, display:"上游没有返回余额"}` 文本窗口，不报 0。 |
+| **现在（0.1.10）** | 上游只有余额、没有总额，所以使用钱包窗口 `{name:"积分", used:0, balance:<真实余额>, unit:"积分"}`。宿主直接显示余额，并在同 provider、同 unit 的账号间按余额多少排序；余额 <= 0 视为耗尽。不再用新手奖励 500 编造总额、已用量或百分比。上游没给余额时输出 `{used:0, aside:true, display:"上游没有返回余额"}` 文本窗口，不报 0。 |
 | **状态** | ✅ 已修 + `tests/usage.test.mjs` 钉住 |
 
 ### ⑥ `auth.checkin(getAuth, provider)`
@@ -176,7 +176,7 @@ limit / cost / options / headers / variants / temperature / decides / searches /
 ```bash
 cd D:/AI/magpie/magpie-Floatboat
 node scripts/smoke.mjs          # 装配 + 模型表 + loader 路由（不联网）
-node --test tests/*.test.mjs    # 94 项，含契约形状 / FBK1
+node --test tests/*.test.mjs    # 103 项，含契约形状 / FBK1
 ```
 
 宿主侧（装好插件、重启后）：
@@ -187,5 +187,5 @@ curl -s http://127.0.0.1:3425/v1/magpie/quotas   | jq '.floatboat'
 ```
 
 - 模型列表里每条都该有 `capabilities.input.image` 是**布尔**、`rate` 有值；
-- 额度卡片：进度条窗口有 `used`（0–100）、`amount`、`limit`；上游没余额时才是 `aside` 文本窗口；
+- 额度卡片：积分窗口有 `balance` 真实余额；余额 <= 0 视为耗尽；上游没余额时才是 `aside` 文本窗口；
 - 账号行**不应**出现「立即签到」（插件不实现 `auth.checkin`）。

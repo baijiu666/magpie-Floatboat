@@ -203,7 +203,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           labels: { en: "Import from this computer" },
           async authorize(_inputs, { signal } = {}) {
             try {
-              return await loginFromImported(await importFromClient({ dirs: importDirs }), { signal })
+              return await loginFromImported(await importFromClient({ dirs: importDirs, signal }), { signal })
             } catch (e) {
               return failedResult(e)
             }

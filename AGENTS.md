@@ -51,7 +51,7 @@ src/auth.mjs         登录编排（拼 state → 换 token → 补齐账号）
 src/browser-login.mjs 受控 Chromium + CDP 截深链
 src/gateway.mjs      sk- key 管理 + 聊天转发
 src/fbk1.mjs         官方 FBK1 加密鉴权（公钥缓存 / token 生成 / 裸 Bearer 回退）
-src/usage.mjs        积分 → usage 进度条
+src/usage.mjs        积分 → 真实钱包余额（没有总额时不编造进度百分比）
 src/signup-credits.mjs 新手积分静默领取（登录/续期检查）
 src/client-import.mjs 从本机 Floatboat 客户端导入（SQLCipher/DPAPI/Keychain）
 src/bulk-import.mjs  批量账号文件解析（JSON / JSONL / 回调 / sk- / access|refresh）

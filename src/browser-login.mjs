@@ -224,23 +224,31 @@ class CdpSession {
   static async open(wsUrl, timeoutMs = 8000) {
     const ws = new WebSocket(wsUrl)
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CDP WebSocket 连接超时")), timeoutMs)
+      let settled = false
+      const close = () => {
+        try {
+          ws.close()
+        } catch {}
+      }
+      const fail = (message) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        close()
+        reject(new Error(message))
+      }
+      const timer = setTimeout(() => fail("CDP WebSocket 连接超时"), timeoutMs)
       ws.addEventListener(
         "open",
         () => {
+          if (settled) return close()
+          settled = true
           clearTimeout(timer)
           resolve()
         },
         { once: true },
       )
-      ws.addEventListener(
-        "error",
-        () => {
-          clearTimeout(timer)
-          reject(new Error("CDP WebSocket 连不上"))
-        },
-        { once: true },
-      )
+      ws.addEventListener("error", () => fail("CDP WebSocket 连不上"), { once: true })
     })
     return new CdpSession(ws)
   }
@@ -404,6 +412,7 @@ export function ensureStateInUrl(rawUrl, state, origin = "") {
  */
 export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
+  signal?.throwIfAborted?.()
 
   // 登录页丢了 state 时只会显示 "Missing state"；准备一条带 state 的兜底地址
   const loginOrigin = new URL(url).origin
@@ -447,6 +456,16 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   const sessions = new Map()
   const captured = []
   const seenUrl = new Set()
+  const onAbort = () => {
+    for (const s of sessions.values()) s.close()
+    killTree(child)
+  }
+  if (signal?.aborted) {
+    killTree(child)
+    rmSync(profile, { recursive: true, force: true })
+    throw signal.reason ?? new Error("登录已取消")
+  }
+  signal?.addEventListener?.("abort", onAbort, { once: true })
 
   const push = (u) => {
     if (!u || typeof u !== "string") return
@@ -560,13 +579,24 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
         }
       }
 
-      await new Promise((r) => setTimeout(r, 1000))
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(done, 1000)
+        const onWaitAbort = () => done(signal?.reason ?? new Error("登录已取消"))
+        function done(error) {
+          clearTimeout(timer)
+          signal?.removeEventListener?.("abort", onWaitAbort)
+          if (error) reject(error)
+          else resolve()
+        }
+        signal?.addEventListener?.("abort", onWaitAbort, { once: true })
+      })
     }
     throw new Error(
       `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。` +
         "可以改用「从本机导入」，或重试一次浏览器登录。",
     )
   } finally {
+    signal?.removeEventListener?.("abort", onAbort)
     for (const s of sessions.values()) s.close()
     killTree(child)
     try {

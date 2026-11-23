@@ -62,6 +62,7 @@ export function parseCredentialBlob(input) {
   let lineNo = 0
 
   for (const text of texts) {
+    lineNo = 0
     const body = String(text ?? "").replace(/^\uFEFF/, "").trim()
     if (!body) continue
 
@@ -89,6 +90,7 @@ export function parseCredentialBlob(input) {
 
     for (const line of body.split(/\r?\n/)) {
       lineNo++
+      if (!line.trim() || line.trim().startsWith("#") || line.trim().startsWith("//")) continue
       const entry = parseCredentialLine(line)
       if (entry) entries.push(entry)
       else errors.push({ line: lineNo, reason: "无法识别的行" })

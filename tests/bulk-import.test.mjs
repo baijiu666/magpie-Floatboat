@@ -42,8 +42,15 @@ test("回调链接 / sk- / access|refresh", () => {
 })
 
 test("去重、注释和空行", () => {
-  const { entries } = parseCredentialBlob(["# comment", "sk-a", "", "sk-a", "access|refresh"].join("\n"))
+  const { entries, errors } = parseCredentialBlob(["# comment", "sk-a", "", "sk-a", "access|refresh"].join("\n"))
   assert.equal(entries.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+test("空行不计错误，坏行仍报告真实行号", () => {
+  const { entries, errors } = parseCredentialBlob("# comment\nsk-good\n\nbad\nsk-next")
+  assert.equal(entries.length, 2)
+  assert.deepEqual(errors, [{ line: 4, reason: "无法识别的行" }])
 })
 
 test("JSON 值里有 | 不会被当成 access|refresh；refresh-only 不互相去重", () => {

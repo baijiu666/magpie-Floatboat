@@ -66,6 +66,29 @@ test("completeLogin 把 email 写进 metadata（FBK1 取公钥要用）", async 
   )
 })
 
+test("资料和 key 都无效时明确失败，不把坏账号入账", async () => {
+  let creditChecks = 0
+  await withStubFetch(
+    (url) => {
+      if (url.includes("signup-credits")) creditChecks++
+      return json({ error: { message: "invalid token" } }, 401)
+    },
+    async () => {
+      await assert.rejects(() => completeLogin({ accessToken: "bad", refreshToken: "bad" }))
+      assert.equal(creditChecks, 0)
+    },
+  )
+})
+
+test("取消登录不能吞掉 AbortError 后成功入账", async () => {
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    () => completeLogin({ accessToken: "tok", refreshToken: "r", expiresIn: 900 }, { signal: controller.signal }),
+    (e) => e?.name === "AbortError",
+  )
+})
+
 test("授权码 exchange 的 5xx 不重试（code 是一次性的）", async () => {
   let hits = 0
   await withStubFetch(

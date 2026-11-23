@@ -67,6 +67,28 @@ test("同一 uid 并发检查只发一轮请求", async () => {
   )
 })
 
+test("首日领取后保留 endsAt，可在次日奖励开放时检查", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-21T00:00:00Z") })
+  const next = "2026-11-22T00:00:00Z"
+  let gets = 0
+  await withStubFetch(
+    (_url, init) => {
+      if (init?.method === "POST") return json({ code: 0, data: { remainingCredits: 200, endsAt: next } })
+      gets++
+      return json({ code: 0, data: { claimable: gets === 1, amount: 200, endsAt: next } })
+    },
+    async () => {
+      const auth = { accessToken: "tok", uid: "u-next-day" }
+      await claimSignupCredits(auth)
+      await claimSignupCredits(auth)
+      assert.equal(gets, 1)
+      t.mock.timers.setTime(Date.parse(next) + 3000)
+      await claimSignupCredits(auth)
+      assert.equal(gets, 2)
+    },
+  )
+})
+
 test("401 / 已领取都不抛错", async () => {
   await withStubFetch(
     () => json({ error: { message: "invalid token" } }, 401),

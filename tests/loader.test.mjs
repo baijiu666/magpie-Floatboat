@@ -180,6 +180,28 @@ test("重取 key 也 401 时仍带 x-magpie-sign-in", async () => {
   )
 })
 
+test("重取 key 遇到 503 不误报登录过期", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-key-503", metadata: { newapiKey: "sk-stale" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  await withStubFetch(
+    (url) => {
+      if (url.includes("newapi.aoe.chat")) return json({ error: { message: "bad key" } }, 401)
+      if (url.includes("/api/desktop/newapi/key")) return json({ error: { message: "temporarily unavailable" } }, 503)
+      return json({})
+    },
+    async () => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "lite", messages: [] }),
+      })
+      assert.equal(res.status, 503)
+      assert.equal(res.headers.get("x-magpie-sign-in"), null)
+      assert.equal((await res.json()).error.code, "upstream_error")
+    },
+  )
+})
+
 test("402 转成可执行的余额不足错误，不自己重试", async () => {
   const plugin = await FloatboatPlugin({}, {})
   const auth = { access: "tok", uid: "u-402", metadata: { newapiKey: "sk-x" } }
@@ -228,6 +250,22 @@ test("getAuth 抛错时返回 401 Response，而不是让 loader.fetch 拒绝", 
       const body = await res.json()
       assert.equal(body.error.code, "sign_in_required")
       assert.equal(hits, 0)
+    },
+  )
+})
+
+test("usage 成功路径返回真实余额，不触发签到或换 key", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  await withStubFetch(
+    (url) => {
+      assert.match(url, /\/api\/desktop\/user\/me$/)
+      return json({ code: 0, data: { user: { id: "u1", email: "u@example.com" }, credits: { remainingCredits: 321 } } })
+    },
+    async (calls) => {
+      const result = await plugin.auth.usage(async () => ({ access: "tok", uid: "u1" }), "floatboat", {})
+      assert.equal(result.windows[0].balance, 321)
+      assert.equal(result.error, undefined)
+      assert.equal(calls.length, 1)
     },
   )
 })

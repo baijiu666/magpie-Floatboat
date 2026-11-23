@@ -283,6 +283,27 @@ test("用户取消（AbortError）不触发公钥失败冷却", async () => {
   resetFbk1Cache()
 })
 
+test("强制刷新不复用旧任务，旧响应不能覆盖新公钥", async () => {
+  resetFbk1Cache()
+  const replies = []
+  const options = { endpoint: "https://newapi.aoe.chat/v1", email: "race@example.com" }
+  await withStubFetch(
+    (_url, init) => new Promise((resolve) => replies.push(() => resolve(json(envelopeFor(canonicalOf(JSON.parse(init.body))))))),
+    async (calls) => {
+      const old = getPublicKey(options)
+      const fresh = getPublicKey({ ...options, force: true })
+      const shared = getPublicKey(options)
+      replies[1]()
+      await Promise.all([fresh, shared])
+      replies[0]()
+      await old
+      await getPublicKey(options)
+      assert.equal(calls.length, 2, "普通请求加入新任务，旧任务完成后不重复取公钥")
+    },
+  )
+  resetFbk1Cache()
+})
+
 test("FBK1 连续 401 时用同一把 sk- key 回退裸 Bearer，并临时禁用 FBK1", async () => {
   resetFbk1Cache()
   const plugin = await FloatboatPlugin({}, {})

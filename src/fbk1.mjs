@@ -39,8 +39,10 @@ const PUBLIC_KEY_REFRESH_SKEW_SECONDS = 120
 
 /** context → { kid, alg, enc, publicKeyPem, expiresAt } */
 const publicKeyCache = new Map()
-/** context → Promise */
+/** context → { promise, generation }；generation 让强制刷新能区分新旧任务 */
 const publicKeyInflight = new Map()
+/** context → 已作废旧任务的代数 */
+const publicKeyGenerations = new Map()
 /** context → 失败后的冷却截止时间（ms），避免公钥接口挂了时每个请求都等超时 */
 const publicKeyCooldown = new Map()
 const PUBLIC_KEY_FAILURE_COOLDOWN_MS = 60_000
@@ -112,22 +114,25 @@ export function decryptPublicKeyResponse(envelope, canonical, now = Math.floor(D
   return validatePublicKey(JSON.parse(plaintext), now)
 }
 
-/** 取公钥（带缓存 / 并发合并）；失败会抛，由调用方回退 */
-export async function getPublicKey({ endpoint, email, appVersion = CLIENT_VERSION, fetchImpl, signal } = {}) {
+/** 取公钥（带缓存 / 并发合并）；force 只忽略旧任务，不复用它的结果 */
+export async function getPublicKey({ endpoint, email, appVersion = CLIENT_VERSION, fetchImpl, signal, force = false } = {}) {
   const trimmedEmail = String(email ?? "").trim()
   if (!trimmedEmail) throw new Error("FBK1 需要账号邮箱")
 
   const context = publicKeyContext({ endpoint, email: trimmedEmail, appVersion })
   const now = Math.floor(Date.now() / 1000)
   const hit = publicKeyCache.get(context)
-  if (hit && hit.expiresAt > now + PUBLIC_KEY_REFRESH_SKEW_SECONDS) return hit
+  if (!force && hit && hit.expiresAt > now + PUBLIC_KEY_REFRESH_SKEW_SECONDS) return hit
 
-  if ((publicKeyCooldown.get(context) ?? 0) > Date.now()) {
+  if (!force && (publicKeyCooldown.get(context) ?? 0) > Date.now()) {
     throw new Error("FBK1 公钥接口刚刚失败，暂时回退裸 Bearer")
   }
 
   const pending = publicKeyInflight.get(context)
-  if (pending) return pending
+  const currentGeneration = publicKeyGenerations.get(context) ?? 1
+  if (!force && pending) return pending.promise
+  const generation = currentGeneration + (force ? 1 : 0)
+  publicKeyGenerations.set(context, generation)
 
   const task = (async () => {
     const timestamp = Math.floor(Date.now() / 1000)
@@ -154,22 +159,25 @@ export async function getPublicKey({ endpoint, email, appVersion = CLIENT_VERSIO
 
     const envelope = await res.json()
     const publicKey = decryptPublicKeyResponse(envelope, canonical)
-    publicKeyCache.set(context, publicKey)
-    publicKeyCooldown.delete(context)
+    if (publicKeyGenerations.get(context) === generation) {
+      publicKeyCache.set(context, publicKey)
+      publicKeyCooldown.delete(context)
+    }
     return publicKey
   })()
     .catch((e) => {
-      // 用户取消不是接口故障：不要因此把 FBK1 冷却 60 秒
-      if (e?.name !== "AbortError") {
+      // 用户取消不是接口故障：不要因此把 FBK1 冷却 60 秒。
+      // 旧任务的结果也不能覆盖已作废旧任务之后的新一轮状态。
+      if (e?.name !== "AbortError" && publicKeyGenerations.get(context) === generation) {
         publicKeyCooldown.set(context, Date.now() + PUBLIC_KEY_FAILURE_COOLDOWN_MS)
       }
       throw e
     })
     .finally(() => {
-      publicKeyInflight.delete(context)
+      if (publicKeyInflight.get(context)?.promise === task) publicKeyInflight.delete(context)
     })
 
-  publicKeyInflight.set(context, task)
+  publicKeyInflight.set(context, { promise: task, generation })
   return task
 }
 
@@ -180,6 +188,7 @@ export function invalidatePublicKey({ endpoint, email, appVersion = CLIENT_VERSI
   publicKeyCache.delete(context)
   publicKeyInflight.delete(context)
   publicKeyCooldown.delete(context)
+  publicKeyGenerations.set(context, (publicKeyGenerations.get(context) ?? 0) + 1)
 }
 
 /** 测试用：清空所有公钥缓存 */
@@ -187,6 +196,7 @@ export function resetFbk1Cache() {
   publicKeyCache.clear()
   publicKeyInflight.clear()
   publicKeyCooldown.clear()
+  publicKeyGenerations.clear()
 }
 
 /**
@@ -246,8 +256,7 @@ export async function fbk1Authorization({
   const trimmedEmail = String(email ?? "").trim()
   if (!trimmedKey || !trimmedEmail) return fallback
 
-  const options = { endpoint, email: trimmedEmail, appVersion, fetchImpl, signal }
-  if (force) invalidatePublicKey(options)
+  const options = { endpoint, email: trimmedEmail, appVersion, fetchImpl, signal, force }
 
   let publicKey
   try {
