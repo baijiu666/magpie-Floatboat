@@ -7,7 +7,7 @@
 - 登录：浏览器登录，或从本机已登录的 Floatboat 客户端导入（Windows / macOS / Linux；Windows 已实测，支持多账号）
 - 多账号：登录方法导入第一个；宿主「导入账号」一次导入全部（JSON / 回调链接 / sk- key / access|refresh，支持多目录）
 - 支持 DeepSeek / Gemini / GPT / Claude
-- 积分余额
+- 积分进度条
 - 新手积分自动领取
 - token 自动续期
 - 官方同款 FBK1 加密鉴权（不再被注入维护提示；只有 sk- key 的账号回退裸 Bearer）

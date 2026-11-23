@@ -1,8 +1,7 @@
-// src/usage.mjs —— 积分余额
+// src/usage.mjs —— 积分进度条
 //
-// 上游 user/me 只给 credits.remainingCredits（余额），没有总额或已用量。
-// 用钱包窗口上报真实余额：宿主按同 provider、同单位的余额多少选账号，
-// 余额 <= 0 时把账号视为耗尽。不能把新手奖励 500 当作总额来编造已用百分比。
+// 进度条沿用新手奖励 500 的显示分母，余额更高时以余额为分母。
+// 另给一条不参与路由的真实余额窗口，供宿主在同单位账号之间选余额更多的账号。
 
 const LEVEL_LABEL = {
   free: "Free",
@@ -26,7 +25,12 @@ export function buildUsage(user, { accountId } = {}) {
   if (credits === null) {
     windows = [{ name: "积分", used: 0, aside: true, display: "上游没有返回余额", unit: "积分" }]
   } else {
-    windows = [{ name: "积分", used: 0, balance: credits, unit: "积分" }]
+    const limit = Math.max(500, credits)
+    const amount = limit - credits
+    windows = [
+      { name: "积分", used: Math.round((amount / limit) * 100), amount, limit, unit: "积分" },
+      { name: "积分余额", aside: true, balance: credits, unit: "积分" },
+    ]
   }
 
   const level = LEVEL_LABEL[String(user?.membershipLevel || "").toLowerCase()] ?? null

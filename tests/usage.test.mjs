@@ -2,30 +2,27 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildUsage, usageError } from "../src/usage.mjs"
 
-test("有积分时上报真实余额，不编造总额或已用百分比", () => {
+test("有积分时保留进度条，并另给真实余额供路由", () => {
   const u = buildUsage(
     { credits: 200, membershipLevel: "free", hasActiveSubscription: false, email: "a@b.c" },
     { accountId: "a@b.c" },
   )
   assert.equal(u.plan, "Free")
   assert.equal(u.balance, undefined)
-  assert.equal(u.windows.length, 1)
-  assert.deepEqual(u.windows[0], { name: "积分", used: 0, balance: 200, unit: "积分" })
+  assert.equal(u.windows.length, 2)
+  assert.deepEqual(u.windows[0], { name: "积分", used: 60, amount: 300, limit: 500, unit: "积分" })
+  assert.deepEqual(u.windows[1], { name: "积分余额", aside: true, balance: 200, unit: "积分" })
 })
 
-test("余额直接比较，500 以下和以上都不扭曲为百分比", () => {
-  const small = buildUsage({ credits: 474 }).windows[0]
-  const large = buildUsage({ credits: 700 }).windows[0]
-  const empty = buildUsage({ credits: 0 }).windows[0]
-  assert.equal(small.balance, 474)
-  assert.equal(large.balance, 700)
-  assert.equal(empty.balance, 0)
-  for (const w of [small, large, empty]) {
-    assert.equal(w.used, 0)
-    assert.equal(w.amount, undefined)
-    assert.equal(w.limit, undefined)
-    assert.equal(w.aside, undefined)
-  }
+test("474 按 500 算剩余；超过 500 时以余额为分母", () => {
+  const [small, smallBalance] = buildUsage({ credits: 474 }).windows
+  const [large, largeBalance] = buildUsage({ credits: 700 }).windows
+  assert.deepEqual({ used: small.used, amount: small.amount, limit: small.limit }, { used: 5, amount: 26, limit: 500 })
+  assert.deepEqual({ used: large.used, amount: large.amount, limit: large.limit }, { used: 0, amount: 0, limit: 700 })
+  assert.equal(smallBalance.balance, 474)
+  assert.equal(largeBalance.balance, 700)
+  assert.equal(smallBalance.aside, true)
+  assert.equal(largeBalance.aside, true)
 })
 
 test("上游没说余额时不报 0，给一条 aside 文本窗口", () => {
