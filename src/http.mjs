@@ -1,9 +1,4 @@
-// src/http.mjs —— 业务接口（floatboat.ai）的薄封装：超时、重试、错误归一。
-//
-// 只做三件事：
-//   1. 给每个请求套上超时 + 可选 abort；
-//   2. 把上游的 {code, message, data} / {error:{...}} 归一成 ApiError；
-//   3. 网络层抖动（ECONNRESET / ETIMEDOUT）重试两次，4xx 不重试。
+// 业务接口的薄封装：超时、重试、错误归一。业务错误体见 docs/api-map.md。
 
 import { API_TIMEOUT_MS, USER_AGENT } from "./config.mjs"
 
@@ -39,13 +34,11 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms))
 }
 
-/** 上游有的字段是数字、有的是字符串；统一成 number | null */
 export function numberOrNull(v) {
   const n = typeof v === "string" ? Number(v) : v
   return typeof n === "number" && Number.isFinite(n) ? n : null
 }
 
-/** 一行 JSON Response（宿主 / 网关错误体共用） */
 export function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -53,12 +46,11 @@ export function jsonResponse(body, status = 200, headers = {}) {
   })
 }
 
-/** OpenAI 形状的错误 Response：{error:{message,type,code}} */
 export function errorResponse(status, message, type, code, headers = {}) {
   return jsonResponse({ error: { message, type, code } }, status, headers)
 }
 
-/** 错误对象 → 给用户看的一句话（统一在这里脱敏，调用方不用逐个记得） */
+/** 错误对象 → 给用户看的一句话；在这里统一脱敏。 */
 export function errorText(error) {
   return redact(String(error?.message ?? error))
 }
@@ -72,24 +64,14 @@ export function redact(text) {
     .replace(/aoe:\/\/[^\s"'<>]+/gi, "aoe://[redacted]")
 }
 
-/** 组合超时与调用方 signal */
+/** 组合超时与调用方 signal。 */
 export function timeoutSignal(timeoutMs, signal) {
   const signals = [AbortSignal.timeout(timeoutMs)]
   if (signal) signals.push(signal)
   return signals.length > 1 ? AbortSignal.any(signals) : signals[0]
 }
 
-/**
- * @param {string} url
- * @param {object} [o]
- * @param {string} [o.method]
- * @param {object} [o.json] 请求体（会被 JSON.stringify）
- * @param {Record<string,string>} [o.headers]
- * @param {string} [o.token] Bearer token
- * @param {AbortSignal} [o.signal]
- * @param {number} [o.timeoutMs]
- * @param {number} [o.retries] 网络层重试次数，默认 2
- */
+/** 网络层重试默认 2 次，4xx 不重试。 */
 export async function apiFetch(url, o = {}) {
   const {
     method = "GET",
@@ -130,7 +112,6 @@ export async function apiFetch(url, o = {}) {
       }
 
       if (!res.ok) {
-        // 5xx 重试，4xx 直接抛
         if (res.status >= 500 && attempt < retries) {
           await sleep(300 * (attempt + 1))
           continue
@@ -143,8 +124,7 @@ export async function apiFetch(url, o = {}) {
         )
       }
 
-      // 业务层错误：{"code":-1,"message":"no auth"} —— HTTP 200 但其实是失败。
-      // 只有明确是登录问题的才映射 401，其余业务错误用 502，避免 usage 误报「登录过期」。
+      // 业务层错误：HTTP 200 也可能失败；只有明确的登录问题映射 401。
       if (body && typeof body === "object" && typeof body.code === "number" && body.code !== 0 && body.code !== 200) {
         const message = messageOfBody(body, "上游返回业务错误")
         const authish = /no auth|unauthorized|not signed|invalid (?:access )?token|token (?:expired|invalid)|登录|未登录|过期/i.test(
@@ -156,7 +136,7 @@ export async function apiFetch(url, o = {}) {
       return body
     } catch (e) {
       if (e instanceof ApiError) throw e
-      // 调用方取消不是网络故障，不能包装后让登录/导入把它吞掉
+      // 调用方取消不是网络故障。
       if (signal?.aborted) throw signal.reason ?? e
       const code = e?.cause?.code || e?.code || ""
       const retryable = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR/.test(String(code))
@@ -169,7 +149,7 @@ export async function apiFetch(url, o = {}) {
   }
 }
 
-/** 从任意嵌套结构里找出第一个叫 name 的字段（上游响应包裹层不统一） */
+/** 从任意嵌套结构里找出第一个叫 name 的字段。 */
 export function deepFind(root, name, depth = 4) {
   if (!root || typeof root !== "object" || depth < 0) return undefined
   if (name in root) return root[name]

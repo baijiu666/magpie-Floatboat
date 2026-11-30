@@ -68,3 +68,14 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
   **只读**这些文件，不修改、不上传。
 - 本地服务端口：`19824`（主版本）/ `19825`（DeepSeek Agent 变体）。
 - 客户端模型选择器里的倍率是 New API 的 model ratio，只用于展示。
+
+## 插件侧事实
+
+- 插件不注入任何官方系统提示词。网关只做模型转发，system 是宿主自己写的那一份。
+- 业务接口的错误体有三种形状：`{code,message}`、`{error:{...}}`、`{data:{...}}`。
+  HTTP 200 也可能是业务失败（`{"code":-1,"message":"no auth"}`）。
+  只有明确的登录问题才映射 401，其余业务错误用 502。
+- `auth.checkin` 故意不实现：新手积分是注册后的两笔一次性奖励，不是每日签到。
+  改为登录和 token 续期时静默领取（`src/signup-credits.mjs`）。
+- `chat.headers` 故意不实现：网关不认 magpie 的会话头，声明了只会让宿主每请求多跑
+  一次 `infoOf(provider)`。

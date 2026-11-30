@@ -1,4 +1,4 @@
-// scripts/smoke.mjs —— 不联网的自检：装配、模型表、loader 路由
+// 不联网的自检：装配、模型表、loader 路由。
 import { FloatboatPlugin } from "../index.mjs"
 
 const plugin = await FloatboatPlugin({}, {})

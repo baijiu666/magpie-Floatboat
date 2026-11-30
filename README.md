@@ -24,6 +24,8 @@ magpie plugin add github:baijiu666/magpie-Floatboat
 
 ## 自检
 
+在仓库根目录运行：
+
 ```bash
 node scripts/smoke.mjs
 node --test tests/*.test.mjs

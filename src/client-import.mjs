@@ -1,13 +1,4 @@
-// src/client-import.mjs —— 从本机 Floatboat 桌面端导入登录态
-//
-// 依据 docs/live-findings.md 的逆向记录：
-//   Chromium Local State.os_crypt.encrypted_key → 主密钥
-//     → AES-GCM 解 .floatboat/db-encryption-key.enc → SQLCipher key
-//     → app.db 的 user_auth / db_metadata → v2 密文 → access/refresh/api_key
-//
-// Windows 用 DPAPI；macOS / Linux 用 Electron safeStorage 的 Keychain / libsecret 密码
-// 派生候选密钥。SQLCipher 用 WASM 版（@7mind.io/sqlcipher-wasm），不引入原生依赖。
-// 任何失败都抛一句可读的错误，不打印 secret / 堆栈。
+// 从本机 Floatboat 桌面端导入登录态。链路与实测见 docs/live-findings.md。
 
 import { execFile, spawn } from "node:child_process"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
@@ -31,7 +22,7 @@ function clientImportError(message, cause) {
   return error
 }
 
-/** 各平台 Electron userData 候选目录 */
+/** 各平台 Electron userData 候选目录。 */
 export function userDataDirs({ platform = process.platform, home = homedir(), env = process.env } = {}) {
   let root
   if (platform === "win32") {
@@ -44,7 +35,7 @@ export function userDataDirs({ platform = process.platform, home = homedir(), en
   return APP_NAMES.map((name) => join(root, name))
 }
 
-/** 额外目录：显式 dirs + FLOATBOAT_IMPORT_DIRS（Windows 用 ;，其它平台用 :） */
+/** 额外目录：显式 dirs + FLOATBOAT_IMPORT_DIRS（Windows 用 ;，其它平台用 :）。 */
 export function extraClientDirs({ platform = process.platform, env = process.env, dirs = [] } = {}) {
   const out = []
   const add = (value) => {
@@ -62,7 +53,7 @@ export function extraClientDirs({ platform = process.platform, env = process.env
   return out
 }
 
-/** 多目录合并后按 access / apiKey / refresh 去重，并补齐缺失字段 */
+/** 多目录合并后按 access / apiKey / refresh 去重，并补齐缺失字段。 */
 export function dedupeAccounts(accounts) {
   const map = new Map()
   const order = []
@@ -83,7 +74,7 @@ export function dedupeAccounts(accounts) {
   return order
 }
 
-/** 待扫描的客户端数据目录：显式/环境变量 + 平台默认，只保留有 app.db 的目录 */
+/** 待扫描的客户端数据目录；只保留有 app.db 的目录。 */
 export function candidateDataDirs({ platform = process.platform, home, env, dirs = [], exists = existsSync } = {}) {
   const list = []
   const seen = new Set()
@@ -112,7 +103,7 @@ function localStateBlob(dataDir) {
   }
 }
 
-// ── 密钥链 / DPAPI ───────────────────────────────────────────────────
+// 密钥链 / DPAPI
 
 const DPAPI_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
@@ -125,7 +116,7 @@ const DPAPI_SCRIPT = [
 
 let dpapiEncoded = null
 
-/** 跑一个需要 stdin 的命令（DPAPI 脚本），异步、超时后等子进程退出 */
+/** 跑一个需要 stdin 的命令（DPAPI 脚本），异步、超时后等子进程退出。 */
 function runWithInput(command, args, input, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })
@@ -145,7 +136,7 @@ function runWithInput(command, args, input, timeoutMs = 5000) {
       clearTimeout(timer)
       reject(error)
     })
-    // 子进程先退出时写 stdin 会 emit error；不接住会让宿主进程崩掉
+    // 子进程先退出时写 stdin 会 emit error；不接住会让宿主进程崩掉。
     child.stdin.on("error", () => {})
     child.on("close", (code) => {
       clearTimeout(timer)
@@ -206,7 +197,7 @@ async function linuxSecret(app) {
 
 const keychainCache = new Map()
 
-/** 平台级的 Keychain/libsecret 候选（与 dataDir 无关，缓存一次） */
+/** 平台级 Keychain/libsecret 候选（与 dataDir 无关，缓存一次）。 */
 async function keychainCandidates(platform) {
   if (!keychainCache.has(platform)) {
     const promise = (async () => {
@@ -276,7 +267,7 @@ async function masterKeyCandidates(dataDir, platform) {
   return candidates
 }
 
-// ── 解密助手 ─────────────────────────────────────────────────────────
+// 解密助手
 
 function versionOf(blob) {
   return Buffer.from(blob).subarray(0, 3).toString("ascii")
@@ -288,7 +279,7 @@ function decryptGcm(key, nonce, tag, ciphertext) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()])
 }
 
-/** 解 v10/v11 密文，返回 Buffer；GCM 用 32 字节 key，CBC 用 16 字节 key */
+/** 解 v10/v11 密文：GCM 用 32 字节 key，CBC 用 16 字节 key。 */
 function decryptBytes(blob, key) {
   const buf = Buffer.from(blob)
   const version = versionOf(buf)
@@ -328,7 +319,7 @@ function decryptText(blob, key) {
   return decryptBytes(blob, key).toString("utf8")
 }
 
-/** 解 db-encryption-key.enc → 64 位 hex 的 SQLCipher key */
+/** 解 db-encryption-key.enc → 64 位 hex 的 SQLCipher key。 */
 export function decryptDbKey(blob, candidates) {
   for (const candidate of candidates) {
     const text = decryptText(blob, candidate.key).trim()
@@ -345,7 +336,7 @@ function dualDecode(value) {
   return [base64, hex].filter((buffer) => buffer.length)
 }
 
-/** 解析 `v2:nonce:tag:ciphertext`，返回候选字节组合 */
+/** 解析 v2:nonce:tag:ciphertext，返回候选字节组合。 */
 function parseV2(value) {
   const text = String(value ?? "")
   if (!text.startsWith("v2:")) return []
@@ -365,7 +356,7 @@ function parseV2(value) {
   return out
 }
 
-/** 解 user_auth 里的 v2 密文；不是 v2 就原样返回 */
+/** 解 user_auth 里的 v2 密文；不是 v2 就原样返回。 */
 export function decryptV2(value, credentialKey) {
   const text = String(value ?? "")
   if (!text.startsWith("v2:")) return text
@@ -377,7 +368,7 @@ export function decryptV2(value, credentialKey) {
   return ""
 }
 
-/** db_metadata 里取 credential_master_key_v1 → 32 字节凭据密钥 */
+/** db_metadata 里取 credential_master_key_v1 → 32 字节凭据密钥。 */
 export function findCredentialKey(rows, masterKeys) {
   for (const row of rows) {
     for (const [name, value] of Object.entries(row ?? {})) {
@@ -415,7 +406,7 @@ function decodeCell(value, credentialKey) {
   return { plain: decrypted, kind: tokenKind(decrypted) }
 }
 
-/** 从 user_auth 行里取所有账号（每行一个账号） */
+/** 从 user_auth 行里取所有账号（每行一个账号）。 */
 export function extractAccounts(rows, credentialKey) {
   const accounts = []
   const seen = new Set()
@@ -449,7 +440,7 @@ export function extractAccounts(rows, credentialKey) {
       if (cell.kind === "api" && !apiKey) apiKey = cell.plain
     }
 
-    // 没有明确的 refresh_token 列就不猜：其它 JWT 可能是 id_token
+    // 没有明确的 refresh_token 列就不猜：其它 JWT 可能是 id_token。
     const refreshPlain = refresh?.kind === "jwt" ? refresh.plain : ""
     const accessPlain =
       access?.kind === "jwt" ? access.plain : jwts.find((value) => value !== refreshPlain) || ""
@@ -466,7 +457,7 @@ export function extractAccounts(rows, credentialKey) {
   return accounts
 }
 
-// ── 打开 SQLCipher 数据库 ────────────────────────────────────────────
+// 打开 SQLCipher 数据库
 
 let sqlitePromise = null
 
@@ -498,7 +489,7 @@ function copyDb(module, path, dbBytes, walBytes) {
 let dbSeq = 0
 
 function openDatabase(sqlite, module, dbBytes, walBytes, dbKey) {
-  // 客户端用的是 raw key（SQLCipher 的 x'…' 语法），不是 passphrase
+  // 客户端用的是 raw key（SQLCipher 的 x'…' 语法），不是 passphrase。
   const path = `/floatboat-${++dbSeq}.db`
   copyDb(module, path, dbBytes, walBytes)
   let db
@@ -560,13 +551,16 @@ async function readAccountsFromDir(dataDir, options = {}) {
     }
     const credentialKey = findCredentialKey(metaRows, masterKeys)
     if (!credentialKey) {
-      // 老版本 / 特殊构建可能直接存明文；先按明文解一遍，再报密钥缺失
+      // 老版本可能直接存明文；先按明文解一遍，再报密钥缺失。
       try {
         return extractAccounts(authRows, null)
-      } catch {}
-      throw clientImportError(
-        "读不到 Floatboat 的凭据密钥（db_metadata.credential_master_key_v1）。请打开客户端重新登录一次，或改用浏览器登录。",
-      )
+      } catch (error) {
+        throw clientImportError(
+          "读不到 Floatboat 的凭据密钥（db_metadata.credential_master_key_v1）："
+            + `${error?.message ?? error}。请打开客户端重新登录一次，或改用浏览器登录。`,
+          error,
+        )
+      }
     }
     return extractAccounts(authRows, credentialKey)
   } finally {
@@ -583,7 +577,7 @@ async function readAccountsFromDir(dataDir, options = {}) {
   }
 }
 
-/** 扫描所有候选目录，合并去重；某个目录失败不影响其它目录 */
+/** 扫描所有候选目录，合并去重；某个目录失败不影响其它目录。 */
 async function readClientAccounts(options = {}) {
   const platform = String(options.platform ?? process.platform)
   const dirs = candidateDataDirs({ ...options, platform })
