@@ -260,9 +260,9 @@ test("usage 成功路径返回真实余额，不触发签到或换 key", async (
     },
     async (calls) => {
       const result = await plugin.auth.usage(async () => ({ access: "tok", uid: "u1" }), "floatboat", {})
+      assert.equal(result.windows.length, 1)
       assert.equal(result.windows[0].limit, 500)
       assert.equal(result.windows[0].amount, 179)
-      assert.equal(result.windows[1].balance, 321)
       assert.equal(result.error, undefined)
       assert.equal(calls.length, 1)
     },
