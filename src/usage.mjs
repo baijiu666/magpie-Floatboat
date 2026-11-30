@@ -18,7 +18,6 @@ export function buildUsage(user, { accountId } = {}) {
     const amount = limit - credits
     windows = [
       { name: "积分", used: Math.round((amount / limit) * 100), amount, limit, unit: "积分" },
-      { name: "积分余额", aside: true, balance: credits, unit: "积分" },
     ]
   }
 
