@@ -1,5 +1,3 @@
-// 模型网关（New API）侧的转发与 sk- key 管理。网关事实见 docs/api-map.md。
-
 import { randomUUID } from "node:crypto"
 import { CHAT_TIMEOUT_MS, GATEWAY_BASE, KEY_TTL_MS, USER_AGENT } from "./config.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
@@ -7,18 +5,13 @@ import { tokenOf } from "./auth.mjs"
 import { emailOfAuth, fbk1Authorization } from "./fbk1.mjs"
 import { errorResponse, errorText, jsonResponse, redact, timeoutSignal } from "./http.mjs"
 
-/** uid → { key, at, source } */
 const keyCache = new Map()
-/** 同账号并发 401 只换一次 key。 */
 const keyInflight = new Map()
-/** uid → key 刷新代际；旧任务不能覆盖新 key。 */
 const keyGenerations = new Map()
 
-/** uid → FBK1 禁用截止时间。 */
 const fbk1Off = new Map()
 const FBK1_OFF_MS = 5 * 60_000
 
-/** uid → 稳定的会话 id（官方 token 里的 sessionId）。 */
 const sessionIds = new Map()
 
 function sessionIdOf(auth) {
@@ -40,19 +33,16 @@ function fbk1Allowed(auth) {
   return true
 }
 
-/** 重试前放掉上一条响应体，别让 undici 占着连接。 */
 async function discardResponse(res) {
   try {
     await res.body?.cancel()
   } catch {}
 }
 
-/** 缓存键：uid 优先，其次 accountId。 */
 function cacheKeyOf(auth) {
   return String(auth?.uid || auth?.accountId || "default")
 }
 
-/** 从 auth 里取登录时抓到的 key。 */
 export function keyFromAuth(auth) {
   const k = auth?.metadata?.newapiKey
   return typeof k === "string" && k.trim() ? k.trim() : ""
@@ -66,13 +56,11 @@ export function invalidateKey(uid) {
   }
 }
 
-/** 拿到可用的 sk- key：metadata → 内存缓存 → 向业务后端现取。 */
 export async function ensureNewApiKey(auth, { force = false, signal } = {}) {
   const uid = cacheKeyOf(auth)
   const token = tokenOf(auth)
 
   if (!force) {
-    // 401 重取后内存缓存里是新的，metadata 里可能还是旧的：缓存优先
     const hit = keyCache.get(uid)
     if (hit && Date.now() - hit.at < KEY_TTL_MS) return hit.key
 
@@ -115,20 +103,15 @@ export async function ensureNewApiKey(auth, { force = false, signal } = {}) {
   }
 }
 
-/**
- * 转发一次聊天请求。
- */
 export async function forwardChat({ path, method, body, headers, auth, getAuth, signal }) {
   const target = `${GATEWAY_BASE}${path}`
   const combined = timeoutSignal(CHAT_TIMEOUT_MS, signal)
 
-  // 账号快照可能在 401 后更新，send() 始终用最新一份。
   let currentAuth = auth
   const isAuthFailure = (r) => r.status === 401 || r.status === 403
 
   const send = async (key, { forceFbk1 = false, useFbk1 = true } = {}) => {
     const h = new Headers()
-    // 透传 accept（决定 SSE / JSON）与 anthropic 版本头。
     for (const name of ["accept", "content-type", "anthropic-version", "anthropic-beta"]) {
       const v = headers?.get?.(name)
       if (v) h.set(name, v)
@@ -137,7 +120,6 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     h.set("content-type", "application/json")
     h.set("user-agent", USER_AGENT)
 
-    // 官方客户端发 FBK1；没邮箱或公钥接口失败时回退裸 Bearer。
     const allowFbk1 = useFbk1 && fbk1Allowed(currentAuth)
     const authz = await fbk1Authorization({
       endpoint: GATEWAY_BASE,
@@ -166,17 +148,14 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     return true
   }
 
-  // 401 也可能只是 FBK1 token / 公钥失效：先强制重取公钥再试。
   if (isAuthFailure(res) && authz.usesFbk1) {
     await discardResponse(res)
     ;({ res, authz } = await send(key, { forceFbk1: true }))
   }
 
-  // 两次 FBK1 都 401：用同一把 key 走裸 Bearer，确认是不是 FBK1 的问题。
   if (await retryWithBareBearer()) return res
 
   if (isAuthFailure(res)) {
-    // key 被换掉 / 过期：换一次账号快照，重取 key，再试一次。
     await discardResponse(res)
     const fresh = getAuth ? await getAuth().catch(() => null) : null
     const effective = fresh ?? auth
@@ -198,9 +177,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
         expired ? { "x-magpie-sign-in": "expired" } : {},
       )
     }
-    // 重试请求的错误保持原始取消/网络分类。
     ;({ res, authz } = await send(key))
-    // 新 key 仍被 FBK1 拒、但裸 Bearer 能用：临时关掉 FBK1。
     await retryWithBareBearer()
   }
 
@@ -215,11 +192,9 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     )
   }
 
-  // 其余状态原样透传：网关错误体本身就是标准 OpenAI 形状。
   return res
 }
 
-/** 给 GET /models 用。 */
 export function modelsResponse(table) {
   const data = Object.values(table).map((m) => ({
     id: m.id,

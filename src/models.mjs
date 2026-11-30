@@ -1,14 +1,10 @@
-// 模型目录；事实边界与倍率说明见 docs/live-findings.md 与 docs/contract-alignment.md。
-
 import { GATEWAY_BASE, SDK } from "./config.mjs"
 
 const K = 1024
 
-/** access: "pro" 是实测标注，不是契约字段，只留在源码里。 */
 export const CATALOG = [
   { id: "lite", name: "Lite 模式", ratio: 0.1, context: 128 * K, output: 16 * K },
 
-  // 2026-11-23 路由组实测：1,048,563 token 通过、1,048,576 被 400 拒。
   { id: "deepseek-v4.1-flash", name: "DeepSeek-v4.1-flash", ratio: 0.1, context: 1024 * K - 13, output: 32 * K },
   { id: "deepseek-v4-pro", name: "DeepSeek-v4-pro", ratio: 0.3, context: 128 * K, output: 32 * K, reasoning: true },
 
@@ -39,11 +35,9 @@ export function resolveModelId(raw) {
   return ALIASES.get(key.toLowerCase()) ?? key
 }
 
-/** 两套字段并集：config 读顶层，provider.models 读 capabilities。 */
 function toModelEntry(m) {
   const vision = m.vision === true
   const reasoning = m.reasoning === true
-  // 五个模态键必须显式布尔：省掉 image 不等于不支持。
   const capsIn = { text: true, image: vision, audio: false, video: false, pdf: false }
   const capsOut = { text: true, image: false, audio: false, video: false, pdf: false }
   return {
@@ -52,7 +46,6 @@ function toModelEntry(m) {
     status: "active",
     rate: m.ratio,
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    // 插件估计值，不是上游下发的限制。
     limit: { context: m.context, output: m.output },
 
     reasoning,
@@ -91,7 +84,6 @@ const TEMPLATE = Object.fromEntries(
   }),
 )
 
-/** config 钩子用的静态表；外层每次新建，模板不可变。 */
 export function staticModelTable() {
   return { ...TEMPLATE }
 }

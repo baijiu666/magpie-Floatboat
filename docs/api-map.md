@@ -57,6 +57,8 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
 - 鉴权：裸 `Bearer sk-…` 可用，但会被注入维护提示；官方客户端用
   `Bearer fbk1.<5 段>`（token 带 `appVersion` / `email`）。公钥接口
   `POST /api/desktop/key-encryption/public-key`（HMAC 签名，响应是 AES-GCM 信封）。
+- 业务接口不校验 User-Agent；模型网关与 CDN 会看。插件用 Electron 形状的 UA。
+  `CLIENT_VERSION` 0.6.7 决定网关是否注入维护提示。
 
 错误体统一带 `X-Aoe-Error-Code` / `X-Oneapi-Request-Id` 头。
 
@@ -66,6 +68,14 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
   密钥在 `db-encryption-key.enc`，`v10` + AES-256-GCM，主密钥由 Chromium
   `Local State` 的 `os_crypt.encrypted_key` 经 DPAPI 解开。插件「从本机导入」时
   **只读**这些文件，不修改、不上传。
+- `db-encryption-key.enc` 解出 64 位 hex 的 raw key，不是 passphrase。打开数据库用
+  `PRAGMA key = "x'…'"`。
+- 凭据密文可能是 `v10` / `v11` / `v20`。32 字节 key 用 AES-256-GCM；16 字节 key
+  用 AES-128-CBC（固定 IV，或前 16 字节 IV）。
+- macOS / Linux 的平台密钥来自 Keychain / libsecret：可能是 PBKDF2 派生值，也可能是
+  base64 或原文的 16 / 32 字节 key。Linux 没有 keyring 时 Chromium 用硬编码密码 `peanuts`。
+- 登录页丢失 `state` 时只显示 `Missing state`；插件会把 `state` 补回 `/desktop-sign-in`。
+- 深链同时认 `aoe:` 与 `dsagent:`。
 - 本地服务端口：`19824`（主版本）/ `19825`（DeepSeek Agent 变体）。
 - 客户端模型选择器里的倍率是 New API 的 model ratio，只用于展示。
 
@@ -79,3 +89,11 @@ https://floatboat.ai/desktop-sign-in?state=<uuid>
   改为登录和 token 续期时静默领取（`src/signup-credits.mjs`）。
 - `chat.headers` 故意不实现：网关不认 magpie 的会话头，声明了只会让宿主每请求多跑
   一次 `infoOf(provider)`。
+- `FLOATBOAT_IMPORT_DIRS` 额外扫描客户端目录（Windows 用 `;` 分隔，其它平台用 `:`）。
+  `MAGPIE_FLOATBOAT_CACHE=0` 关闭 `prompt_cache_key` 注入。
+- 一次性凭据（授权码 / refresh_token）换 token 不重试，避免 5xx 后重复消费。
+- FBK1 token 里的 `sessionId` 由插件生成，并按账号稳定复用。
+- FBK1 被 401 拒绝但裸 Bearer 可用时，该账号 5 分钟内改用裸 Bearer。
+- 账号文件：JSON 数组 / `{accounts:[]}` / JSONL / 单对象；每行也认回调链接、
+  sk- key、`access|refresh`。按 code / access / refresh / apiKey 去重。
+- 不支持的端点回 501；插件只提供 `/chat/completions` 与 `/models`。

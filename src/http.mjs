@@ -1,5 +1,3 @@
-// 业务接口的薄封装：超时、重试、错误归一。业务错误体见 docs/api-map.md。
-
 import { API_TIMEOUT_MS, USER_AGENT } from "./config.mjs"
 
 export class ApiError extends Error {
@@ -12,7 +10,6 @@ export class ApiError extends Error {
   }
 }
 
-/** 上游错误体可能是三种形状，全部兼容 */
 function messageOfBody(body, fallback) {
   if (!body) return fallback
   if (typeof body === "string") return body.slice(0, 300) || fallback
@@ -50,12 +47,10 @@ export function errorResponse(status, message, type, code, headers = {}) {
   return jsonResponse({ error: { message, type, code } }, status, headers)
 }
 
-/** 错误对象 → 给用户看的一句话；在这里统一脱敏。 */
 export function errorText(error) {
   return redact(String(error?.message ?? error))
 }
 
-/** 把可能回显的 token / 深链从日志/错误文案里替换掉 */
 export function redact(text) {
   return String(text ?? "")
     .replace(/sk-[A-Za-z0-9._~-]+/g, "sk-[redacted]")
@@ -64,14 +59,12 @@ export function redact(text) {
     .replace(/aoe:\/\/[^\s"'<>]+/gi, "aoe://[redacted]")
 }
 
-/** 组合超时与调用方 signal。 */
 export function timeoutSignal(timeoutMs, signal) {
   const signals = [AbortSignal.timeout(timeoutMs)]
   if (signal) signals.push(signal)
   return signals.length > 1 ? AbortSignal.any(signals) : signals[0]
 }
 
-/** 网络层重试默认 2 次，4xx 不重试。 */
 export async function apiFetch(url, o = {}) {
   const {
     method = "GET",
@@ -124,7 +117,6 @@ export async function apiFetch(url, o = {}) {
         )
       }
 
-      // 业务层错误：HTTP 200 也可能失败；只有明确的登录问题映射 401。
       if (body && typeof body === "object" && typeof body.code === "number" && body.code !== 0 && body.code !== 200) {
         const message = messageOfBody(body, "上游返回业务错误")
         const authish = /no auth|unauthorized|not signed|invalid (?:access )?token|token (?:expired|invalid)|登录|未登录|过期/i.test(
@@ -136,7 +128,6 @@ export async function apiFetch(url, o = {}) {
       return body
     } catch (e) {
       if (e instanceof ApiError) throw e
-      // 调用方取消不是网络故障。
       if (signal?.aborted) throw signal.reason ?? e
       const code = e?.cause?.code || e?.code || ""
       const retryable = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR/.test(String(code))
@@ -149,7 +140,6 @@ export async function apiFetch(url, o = {}) {
   }
 }
 
-/** 从任意嵌套结构里找出第一个叫 name 的字段。 */
 export function deepFind(root, name, depth = 4) {
   if (!root || typeof root !== "object" || depth < 0) return undefined
   if (name in root) return root[name]
