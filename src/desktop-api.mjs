@@ -1,5 +1,3 @@
-// floatboat.ai 的桌面端接口；端点清单与实测字段见 docs/api-map.md。
-
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -10,14 +8,12 @@ import { ApiError, apiFetch, deepFind, numberOrNull } from "./http.mjs"
 const DEVICE_ID_FILE = join(homedir(), ".config", "magpie", "floatboat-device.json")
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/iu
 
-/** 剥掉 {code,message,data} / {success,data} 这类外层。 */
 export function unwrap(body) {
   if (!body || typeof body !== "object") return body
   if (body.data && typeof body.data === "object" && !Array.isArray(body.data)) return body.data
   return body
 }
 
-/** 本机设备 id：首次生成后写入用户配置目录，之后复用。 */
 export function persistentDeviceId(file = DEVICE_ID_FILE) {
   try {
     const saved = JSON.parse(readFileSync(file, "utf8"))
@@ -48,7 +44,6 @@ function tokensOf(raw) {
   return { accessToken, refreshToken, expiresIn }
 }
 
-/** 一次性凭据换 token：不重试，避免 5xx 后把已消费的 code/refresh 再打一遍。 */
 async function postTokens(path, json, signal) {
   const raw = await apiFetch(`${WEB_BASE}${path}`, {
     method: "POST",
@@ -60,17 +55,14 @@ async function postTokens(path, json, signal) {
   return tokensOf(raw)
 }
 
-/** 授权码换 token。 */
 export async function exchangeCode({ code, state, deviceId, signal }) {
   return postTokens("/api/desktop/auth/exchange", { code, state, deviceId: deviceId ?? null }, signal)
 }
 
-/** refresh_token 换新 access_token。 */
 export async function refreshTokens({ refreshToken, signal }) {
   return postTokens("/api/desktop/auth/refresh", { refresh_token: refreshToken }, signal)
 }
 
-/** 当前用户 + 积分余额；字段实测见 docs/live-findings.md。 */
 export async function fetchUser(accessToken, { signal } = {}) {
   const raw = await apiFetch(`${WEB_BASE}/api/desktop/user/me`, { token: accessToken, signal })
   const body = unwrap(raw)
@@ -93,9 +85,7 @@ export async function fetchUser(accessToken, { signal } = {}) {
   }
 }
 
-/** 取模型网关的 sk- key。 */
 export async function fetchNewApiKey(accessToken, { signal } = {}) {
-  // 这个端点是 POST；GET 会 405（实测 2026-11-20）。
   const raw = await apiFetch(`${WEB_BASE}/api/desktop/newapi/key`, {
     method: "POST",
     json: {},

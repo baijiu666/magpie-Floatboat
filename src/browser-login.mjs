@@ -1,5 +1,3 @@
-// 打开受控 Chromium，截获 aoe:// 登录回调里的 code。登录链路见 docs/api-map.md。
-
 import { spawn, execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -24,10 +22,8 @@ const WIN_EXES = [
   "msedge.exe",
 ]
 
-/** 注册表查询缓存：只缓存命中的路径，未命中的不缓存。 */
 const registryCache = new Map()
 
-/** 注册表键的完整路径。 */
 export function registryKeyPaths(exe, root) {
   return [
     `${root}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
@@ -35,7 +31,6 @@ export function registryKeyPaths(exe, root) {
   ]
 }
 
-/** Windows 注册表 App Paths 查浏览器；查不到返回空串。 */
 function registryAppPath(exe) {
   if (process.platform !== "win32") return ""
   if (registryCache.has(exe)) return registryCache.get(exe)
@@ -59,7 +54,6 @@ function registryAppPath(exe) {
   return found
 }
 
-/** 候选浏览器（按优先级）。 */
 function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath, deadline = Infinity } = {}) {
   const local = env.LOCALAPPDATA || ""
   const roaming = env.APPDATA || ""
@@ -68,7 +62,6 @@ function browserCandidates({ platform = process.platform, env = process.env, loo
   const list = []
   const joinPath = platform === "win32" ? win32.join : posix.join
   const add = (name, path) => {
-    // 环境变量缺失时 join("", ...) 会得到相对路径，不能按 CWD spawn。
     if (typeof path !== "string" || !path) return
     const absolute = platform === "win32" ? win32.isAbsolute(path) : posix.isAbsolute(path)
     if (absolute) list.push({ name, path })
@@ -136,13 +129,10 @@ function dedupe(list) {
   })
 }
 
-/** 第一个真实存在的候选；没有返回 null。 */
 export function findBrowser({ platform = process.platform, env = process.env, exists = existsSync, lookup = registryAppPath } = {}) {
-  // 快路径：常见安装路径，纯 existsSync。
   const known = browserCandidates({ platform, env, lookup: () => "" }).find((b) => exists(b.path))
   if (known || platform !== "win32") return known ?? null
 
-  // 慢路径：固定路径都没有才查注册表，最多 3 秒。
   return browserCandidates({ platform, env, lookup, deadline: Date.now() + 3000 }).find((b) => exists(b.path)) ?? null
 }
 
@@ -164,7 +154,6 @@ async function getJson(url, timeoutMs = 5000) {
   return res.json()
 }
 
-/** 结束整个浏览器进程树；Windows 上 child.kill() 只杀主进程。 */
 function killTree(child) {
   try {
     child.kill()
@@ -176,7 +165,6 @@ function killTree(child) {
   }
 }
 
-/** 极简 CDP 会话：请求/响应按 id 配对，事件走 on()。 */
 class CdpSession {
   constructor(ws) {
     this.ws = ws
@@ -277,9 +265,6 @@ class CdpSession {
   }
 }
 
-/**
- * 注入页面的钩子：截 deep link，但不放行。
- */
 export const HOOK_SOURCE = String.raw`(() => {
   if (window.__magpieFloatboatHook) return 'installed'
   window.__magpieFloatboatHook = true
@@ -338,9 +323,6 @@ export const HOOK_SOURCE = String.raw`(() => {
   return 'ok'
 })()`
 
-/**
- * 从任意像回调的字符串里取 code / state。
- */
 export function parseCallback(raw) {
   const text = String(raw ?? "").trim()
   if (!text) return null
@@ -348,7 +330,6 @@ export function parseCallback(raw) {
   try {
     url = new URL(text)
   } catch {
-    // 有些实现会把整条链接塞进某个参数里；只认 aoe/dsagent/floatboat.ai
     if (!/^(aoe|dsagent):/i.test(text) && !/floatboat\.ai/i.test(text)) return null
     const m = /[?&]code=([^&#]+)/.exec(text)
     const s = /[?&]state=([^&#]+)/.exec(text)
@@ -367,9 +348,6 @@ export function parseCallback(raw) {
   return { code, state: state ?? "", url: text }
 }
 
-/**
- * 给登录页补回 state；只处理指定 origin 的 /desktop-sign-in。
- */
 export function ensureStateInUrl(rawUrl, state, origin = "") {
   const text = String(rawUrl ?? "")
   if (!state) return text
@@ -385,14 +363,10 @@ export function ensureStateInUrl(rawUrl, state, origin = "") {
   }
 }
 
-/**
- * 打开受控浏览器，等 deep link 回调，返回 code/state。
- */
 export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
   signal?.throwIfAborted?.()
 
-  // 登录页丢了 state 时只会显示 Missing state；准备一条带 state 的兜底地址。
   const loginOrigin = new URL(url).origin
   const state = new URL(url).searchParams.get("state") || ""
   const healUrl = ensureStateInUrl(url, state, loginOrigin)
@@ -471,7 +445,6 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   }
 
   const readCaptured = async (s) => {
-    // 一次 CDP 往返：钩子截到的地址 + location；只对登录页读可见文本。
     const r = await s
       .send("Runtime.evaluate", {
         expression: `(() => {
@@ -530,7 +503,6 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       }
       await attachAll()
 
-      // 进程还活着但一直连不上 CDP：多半是调试端口被策略禁用，别干等 5 分钟。
       if (!sessions.size && Date.now() - startedAt > 12_000) {
         const version = await getJson(`http://127.0.0.1:${port}/json/version`, 1500).catch(() => null)
         if (!version) {
@@ -551,7 +523,6 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       for (const u of captured) {
         const parsed = parseCallback(u)
         if (parsed?.code) {
-          // 之前截到的别的窗口回调（state 对不上）不要提前结束登录。
           if (state && parsed.state && parsed.state !== state) continue
           return { ...parsed, browser: browser.name }
         }
