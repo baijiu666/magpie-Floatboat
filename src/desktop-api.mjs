@@ -1,14 +1,4 @@
-// src/desktop-api.mjs —— floatboat.ai 的桌面端接口（账号 / token / newapi key / 积分）
-//
-// 全部经 app.asar 实测确认存在（0.6.7）：
-//   POST /api/desktop/auth/exchange   {code, state, deviceId, codeVerifier?} → {access_token, refresh_token, expires_in, refresh_expires_in}
-//   POST /api/desktop/auth/refresh    {refresh_token}                        → 同上
-//   GET  /api/desktop/user/me                                               → 用户 + 积分余额
-//   POST /api/desktop/newapi/key                                            → {api_key}（GET 会 405）
-//   GET  /api/desktop/features/entitlements                                 → 会员权益
-//   GET|POST /api/v1/users/me/newapi/signup-credits/claim                   → 查询/领取首日、次日积分
-//
-// ⚠ 响应外层包裹各接口不统一（有的直接给对象，有的套 data / user），一律用 unwrap 归一。
+// floatboat.ai 的桌面端接口；端点清单与实测字段见 docs/api-map.md。
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -20,14 +10,14 @@ import { ApiError, apiFetch, deepFind, numberOrNull } from "./http.mjs"
 const DEVICE_ID_FILE = join(homedir(), ".config", "magpie", "floatboat-device.json")
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/iu
 
-/** 剥掉 {code,message,data} / {success,data} 这类外层 */
+/** 剥掉 {code,message,data} / {success,data} 这类外层。 */
 export function unwrap(body) {
   if (!body || typeof body !== "object") return body
   if (body.data && typeof body.data === "object" && !Array.isArray(body.data)) return body.data
   return body
 }
 
-/** 本机设备 id：首次生成后写入用户配置目录，之后复用（客户端也是这么上报的） */
+/** 本机设备 id：首次生成后写入用户配置目录，之后复用。 */
 export function persistentDeviceId(file = DEVICE_ID_FILE) {
   try {
     const saved = JSON.parse(readFileSync(file, "utf8"))
@@ -58,7 +48,7 @@ function tokensOf(raw) {
   return { accessToken, refreshToken, expiresIn }
 }
 
-/** 一次性凭据换 token：不重试，避免 5xx 后把已经消费掉的 code/refresh 再打一遍 */
+/** 一次性凭据换 token：不重试，避免 5xx 后把已消费的 code/refresh 再打一遍。 */
 async function postTokens(path, json, signal) {
   const raw = await apiFetch(`${WEB_BASE}${path}`, {
     method: "POST",
@@ -70,25 +60,17 @@ async function postTokens(path, json, signal) {
   return tokensOf(raw)
 }
 
-/** 授权码换 token */
+/** 授权码换 token。 */
 export async function exchangeCode({ code, state, deviceId, signal }) {
   return postTokens("/api/desktop/auth/exchange", { code, state, deviceId: deviceId ?? null }, signal)
 }
 
-/** refresh_token 换新 access_token */
+/** refresh_token 换新 access_token。 */
 export async function refreshTokens({ refreshToken, signal }) {
   return postTokens("/api/desktop/auth/refresh", { refresh_token: refreshToken }, signal)
 }
 
-/**
- * 当前用户 + 积分余额
- *
- * 实测（2026-11-20，本机账号 account-1）：user/me 返回 data 下
- *   id / name / email / image / isAdmin / canUseUnlimitedMode / newapiUserId
- *   credits {state, remainingCredits, canUseUnlimitedMode, source:"newapi", refreshedAt}
- *   billing {hasActiveSubscription, membershipLevel, planCode, expiresAt, ...}
- * 积分就是 New API 的 quota（credits.source="newapi"）。
- */
+/** 当前用户 + 积分余额；字段实测见 docs/live-findings.md。 */
 export async function fetchUser(accessToken, { signal } = {}) {
   const raw = await apiFetch(`${WEB_BASE}/api/desktop/user/me`, { token: accessToken, signal })
   const body = unwrap(raw)
@@ -111,9 +93,9 @@ export async function fetchUser(accessToken, { signal } = {}) {
   }
 }
 
-/** 取模型网关的 sk- key */
+/** 取模型网关的 sk- key。 */
 export async function fetchNewApiKey(accessToken, { signal } = {}) {
-  // ⚠ 这个端点是 POST（GET 会 405）—— 实测 2026-11-20
+  // 这个端点是 POST；GET 会 405（实测 2026-11-20）。
   const raw = await apiFetch(`${WEB_BASE}/api/desktop/newapi/key`, {
     method: "POST",
     json: {},

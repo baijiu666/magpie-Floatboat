@@ -1,12 +1,6 @@
-// src/bulk-import.mjs —— 批量账号文件解析
-//
-// 支持混排：
-//   · JSON 数组 / {accounts:[]} / JSONL / 单个对象
-//   · 每行 aoe://…?code=&state= 或 https://floatboat.ai/…?code=&state=
-//   · 每行 sk-…
-//   · 每行 access|refresh
-//
-// 纯解析，不发请求；去重按 code / access / apiKey。
+// 批量账号文件解析：JSON 数组 / {accounts:[]} / JSONL / 单对象，
+// 以及每行的回调链接、sk- key、access|refresh。纯解析，不发请求。
+// 去重按 code / access / apiKey。
 
 import { parseCallback } from "./browser-login.mjs"
 
@@ -21,7 +15,7 @@ function entryOf(obj) {
   return { access, refresh, apiKey, code, state }
 }
 
-/** 单行解析；认不出来返回 null */
+/** 单行解析；认不出来返回 null。 */
 export function parseCredentialLine(line) {
   const text = String(line ?? "").trim()
   if (!text || text.startsWith("#") || text.startsWith("//")) return null
@@ -97,7 +91,7 @@ export function parseCredentialBlob(input) {
     }
   }
 
-  // 同一个账号可能分几行写（access|refresh 一行、sk- 一行）：任意字段相同就合并缺字段。
+  // 同一账号可能分几行写：任意字段相同就合并缺字段。
   const byField = { code: new Map(), access: new Map(), refresh: new Map(), apiKey: new Map() }
   const unique = []
   for (const entry of entries) {
@@ -127,7 +121,7 @@ export function parseCredentialBlob(input) {
   return { entries: unique, errors }
 }
 
-/** 有并发上限的 map；顺序与输入一致，单项失败不影响其它 */
+/** 有并发上限的 map；顺序与输入一致，单项失败不影响其它。 */
 export async function mapLimit(items, limit, fn) {
   const out = new Array(items.length)
   let next = 0

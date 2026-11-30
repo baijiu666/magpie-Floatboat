@@ -1,34 +1,5 @@
-// index.mjs —— magpie 插件入口：只做装配，实现全在 src/
-//
-// ═══════════════════════════════════════════════════════════════════════
-// Floatboat 是什么
-// ═══════════════════════════════════════════════════════════════════════
-// 一个 Electron 桌面 Agent 客户端（aoe 出品）。它自己不做模型，背后是
-// **New API 网关** `https://newapi.aoe.chat`：
-//   · 业务后端 floatboat.ai 管账号、积分、发 sk- key；
-//   · 网关按 OpenAI / Anthropic 双协议转发模型；
-//   · 用户看到的是「积分 × 倍率」，不是美元。
-//
-// 所以插件只干两件事：
-//   1. 用和桌面端一模一样的登录换到 floatboat 的 access/refresh token；
-//   2. 拿 token 换网关的 sk- key，再包成官方 FBK1 加密 token，
-//      把宿主的 /chat/completions 原样转过去。
-// 不注入任何官方系统提示词 —— 网关只做模型转发，system 是宿主自己写的那一份。
-//
-// ═══════════════════════════════════════════════════════════════════════
-// 钩子清单（6 个实现 + 1 个故意不实现）
-// ═══════════════════════════════════════════════════════════════════════
-//   ① config         声明 provider 与静态模型表
-//   ② auth.methods   浏览器登录
-//   ③ auth.refresh   refresh_token 续期
-//   ④ auth.loader    请求接管（转发到网关）
-//   ⑤ auth.usage     积分余额
-//   ⑥ provider.models 每账号的模型目录
-//   （⑦ chat.headers 不实现：没有头要加，声明了只会让宿主每请求多跑一遍 infoOf）
-//
-//   auth.checkin 也**故意不实现**：新手积分是注册后的两笔一次性奖励，不是每日签到。
-//   实现了宿主就会在每个账号旁画「立即签到」，而它根本不可能反复触发。改为在登录和
-//   token 续期时静默领取（src/signup-credits.mjs）。
+// magpie 插件入口：只装配钩子。网关与登录事实见 docs/api-map.md，
+// 宿主契约见 docs/contract-alignment.md。
 
 import { createHash } from "node:crypto"
 import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE, PROMPT_CACHE } from "./src/config.mjs"
@@ -46,7 +17,7 @@ import { errorResponse, errorText, redact } from "./src/http.mjs"
 
 /** 本机导入的凭据 → magpie 登录结果（登录方法与 auth.import 共用） */
 async function loginFromImported(cred, { signal } = {}) {
-  // 只有 sk- key：没有 access/refresh，直接入账（能聊天，不能续期/查积分）
+  // 只有 sk- key：没有 access/refresh，直接入账（能聊天，不能续期/查积分）。
   if (!cred.access && !cred.refresh && cred.apiKey) {
     const fingerprint = createHash("sha1").update(cred.apiKey).digest("hex").slice(0, 8)
     return {
@@ -70,10 +41,6 @@ async function loginFromImported(cred, { signal } = {}) {
   return result
 }
 
-/**
- * @param {object} _ctx magpie 的插件上下文（本插件用不到）
- * @param {object} [options] `magpie plugin options` 传进来的插件开关
- */
 export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
   const signInTimeoutMs = Number.isFinite(options?.signInTimeoutMs)
     ? Math.max(30_000, Number(options.signInTimeoutMs))
@@ -81,20 +48,13 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
   const maxConcurrency = Number.isFinite(options?.maxConcurrency)
     ? Math.max(1, Math.min(1000, Math.trunc(Number(options.maxConcurrency))))
     : 4
-  // 额外扫描的客户端目录（多台机器 / 多份数据拷贝）；FLOATBOAT_IMPORT_DIRS 也支持
+  // 额外扫描的客户端目录；FLOATBOAT_IMPORT_DIRS 也支持。
   const importDirs = options?.importDirs ?? []
   const failedResult = (e) => ({ type: "failed", error: errorText(e) })
   const importConcurrency = Math.max(1, Math.min(4, maxConcurrency))
 
   return {
-    // ═══ ① 声明 provider 与静态模型表 ══════════════════════════════
-    //
-    // ⚠ 不能「cfg.provider[PROVIDER] 已有就 return」。
-    // 宿主在跑 config 钩子前会先用**用户自己的** config.provider[<id>] 覆盖这个槽位
-    // （或整个删掉）—— 也就是说这里看到的「已有」几乎总是用户手里的那一份，
-    // 它可能只有 {models:{}} 甚至只有 name。早期写法一 return，provider 就永远
-    // 少 npm / api / 模型表，界面上是一条空白卡片，而且不报错。
-    // 正确做法：逐字段 ??= 补齐，models 取并集（用户写的优先，可以 disabled:true 关掉某条）。
+    // 逐字段补齐，models 取并集。原因见 docs/contract-alignment.md §①。
     config: async (cfg) => {
       cfg.provider ??= {}
       const own = cfg.provider[PROVIDER] ?? {}
@@ -103,9 +63,8 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         name: own.name ?? PROVIDER_NAME,
         npm: own.npm ?? SDK,
         api: own.api ?? GATEWAY_BASE,
-        // 未登录时也必须有内容，否则界面显示 0 models
+        // 未登录时也必须有内容，否则界面显示 0 models。
         models: { ...staticModelTable(), ...(own.models ?? {}) },
-        // 联网检索是客户端自己的工具，不是网关的 OpenAI tools 通道
         searches: own.searches ?? false,
       }
     },
@@ -114,25 +73,18 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       provider: PROVIDER,
       icon: ICON,
       maxConcurrency,
-      // access token 实测 15 分钟，提前 5 分钟续
+      // access token 实测 15 分钟，提前 5 分钟续。
       refreshLead: 5 * 60_000,
 
-      // ═══ ② 登录方式 ══════════════════════════════════════════════
       methods: [
-        // ── 浏览器登录 ────────────────────────────────────────────
-        // 和桌面端完全同一条路：打开 /desktop-sign-in?state=…，
-        // 登录后网页回跳 aoe://…?code=&state=，插件从受控浏览器里把 code 截下来。
         {
           type: "oauth",
           label: "浏览器登录",
-          // 宿主支持 labels 多语言（一次最多 16 种，每种 ≤ 300 字）；label 本身仍是兜底
+          // 宿主支持 labels 多语言；label 本身仍是兜底。
           labels: { en: "Sign in with a browser" },
           async authorize(_inputs, { signal } = {}) {
             const browser = findBrowser()
             if (!browser) {
-              // 契约：start 不了可以返回 {type:"failed", error} 而不是抛（宿主原话：
-              // "a plugin that can't start the sign-in may say why … rather than throw"），
-              // 这样界面上是干净的失败原因，不是一段堆栈。
               return {
                 type: "failed",
                 error:
@@ -160,7 +112,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             return {
               url,
               method: "auto",
-              // 插件自己已经把浏览器开起来了，宿主不要再开一个
+              // 插件自己已经把浏览器开起来了，宿主不要再开一个。
               opened: true,
               instructions:
                 `已用 ${browser.name} 打开 Floatboat 登录页：` +
@@ -180,7 +132,6 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
                       error: "回调里的 state 对不上（可能贴了别的窗口的链接），请重试一次",
                     }
                   }
-                  // 交换 code / 拉 user/me / 取 key 都跟着取消一起停
                   return await loginWithCode({ code: hit.code, state: hit.state, signal: callbackSignal ?? signal })
                 } catch (e) {
                   return { type: "failed", error: errorText(e) }
@@ -194,7 +145,6 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           },
         },
 
-        // ── 从本机导入 ───────────────────────────────────────────
         // 读取已登录 Floatboat 客户端的 app.db（SQLCipher），不需要浏览器。
         {
           type: "api",
@@ -211,8 +161,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         },
       ],
 
-      // ── 多账号：magpie 的「导入账号」──────────────
-      // 文件里有凭据就按行/JSON 批量导入；解析不出凭据（或没给文件）时退回读本机客户端。
+      // 多账号：文件里有凭据就批量导入；否则退回读本机客户端。
       import: async (texts, { signal } = {}) => {
         const { entries, errors } = parseCredentialBlob(texts ?? [])
         const failures = errors.slice(0, 20).map((e) => ({
@@ -266,8 +215,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         en: "Accounts file: JSON / callback links / sk- keys / access|refresh; or any file to read the local client",
       },
 
-      // ═══ ③ 续期 ══════════════════════════════════════════════════
-      // 契约：refresh(auth, provider)，返回要覆盖到旧账号上的字段
+      // refresh(auth, provider) 返回要覆盖到旧账号上的字段。
       async refresh(auth, _provider) {
         const refreshToken = String(auth?.refresh || "").trim()
         if (!refreshToken) return undefined // api 类型登录没有续期凭据
@@ -283,7 +231,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           ])
           const uid = user?.id || uidOf(auth)
 
-          // 新手积分：续期时顺带查一次，可领就领（不暴露签到入口）
+          // 新手积分：续期时顺带查一次，可领就领（不暴露签到入口）。
           void claimSignupCredits({ accessToken: tokens.accessToken, uid, log: (m) => console.log(m) })
 
           return {
@@ -299,8 +247,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             },
           }
         } catch (e) {
-          // 凭据被上游拒绝：抛 signIn=expired，让宿主标记账号要重新登录；
-          // 网络/5xx 才保持现状，交给下一次 401。
+          // 凭据被上游拒绝：抛 signIn=expired；网络/5xx 才保持现状。
           if (e?.status === 400 || e?.status === 401 || e?.status === 403) {
             const err = new Error(errorText(e))
             err.signIn = "expired"
@@ -310,14 +257,12 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         }
       },
 
-      // ═══ ④ 请求接管 ══════════════════════════════════════════════
-      // 契约：loader(getAuth, provider) —— 每个账号只跑一次，结果被缓存到下次登录
+      // 契约：loader(getAuth, provider)，每个账号只跑一次。
       async loader(getAuth, _provider) {
         return {
           baseURL: GATEWAY_BASE,
-          // 不走 Bearer 的静态 key：sk- key 每次现取（可能被轮换）
+          // 不走 Bearer 的静态 key：sk- key 每次现取（可能被轮换）。
           apiKey: "",
-          // UA 由 forwardChat 统一设置；这里不再重复声明
           headers: {},
 
           async fetch(input, init) {
@@ -332,7 +277,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             } catch {
               /* 不是完整 URL：按原样匹配 */
             }
-            // baseURL 已经带 /v1，宿主可能再拼一次；统一收敛到 /chat/completions
+            // baseURL 已经带 /v1，宿主可能再拼一次。
             const tail = path.replace(/^.*?\/v1(?=\/)/, "")
 
             if (method === "GET" && /\/models\/?$/.test(tail)) {
@@ -384,7 +329,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             try {
               auth = await getAuth()
             } catch (e) {
-              // loader.fetch 契约：必须返回 Response，不能把宿主存储错误抛出去
+              // loader.fetch 契约：必须返回 Response，不能把存储错误抛出去。
               return errorResponse(
                 401,
                 `Floatboat 登录状态不可用：${redact(errorText(e))}`,
@@ -435,8 +380,6 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         }
       },
 
-      // ═══ ⑤ 额度 ══════════════════════════════════════════════════
-      // 契约：usage(getAuth, provider, {signal})；第三个参数只在宿主给了 signal 时才传
       async usage(getAuth, _provider, opts = {}) {
         let auth
         try {
@@ -460,22 +403,13 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
       },
     },
 
-    // ═══ ⑥ 每账号的模型目录 ═══════════════════════════════════════
     provider: {
       id: PROVIDER,
 
-      // 契约：models(providerInfo, { auth, signal })
-      // 返回的是 **OpenCode 的 Model 形状**（宿主原样用，只补 id / providerID），
-      // 所以 src/models.mjs 的条目同时带 capabilities 那一套。
       async models(_given, _ctx = {}) {
-        // 网关关掉了 /v1/models（实测 404 feature_not_supported），
-        // 目录只在插件里；永远不要返回空表。
+        // 网关关掉了 /v1/models（实测 404），目录只在插件里；不返回空表。
         return staticModelTable()
       },
     },
-
-    // ⑦ chat.headers —— **故意不实现**。
-    // 只要 hooks 里有这个函数，宿主每个请求都会先 infoOf(provider) 再调一遍；
-    // 而网关不认 magpie 的会话头，我们没有任何头要加，实现了就是纯白跑。
   }
 }

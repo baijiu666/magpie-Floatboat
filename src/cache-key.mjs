@@ -1,14 +1,8 @@
-// src/cache-key.mjs —— 稳定的 prompt 前缀缓存 key
+// 稳定的 prompt 前缀缓存 key。
 
 import { createHash } from "node:crypto"
 
-/**
- * 用「model + system/developer + 第一条 user」算一个稳定 key。
- * 同一会话每轮相同，不同会话不同；客户端已经带了 prompt_cache_key 就不覆盖。
- *
- * @param {object} parsed 已解析的 chat/completions 请求体
- * @returns {string} `fbc-<sha1:24>`，算不出来返回空串
- */
+/** 用 model + system/developer + 第一条 user 算稳定 key；已有 prompt_cache_key 就不覆盖。 */
 export function promptCacheKey(parsed) {
   if (!parsed || typeof parsed !== "object") return ""
   if (typeof parsed.prompt_cache_key === "string" && parsed.prompt_cache_key) return ""
@@ -20,10 +14,9 @@ export function promptCacheKey(parsed) {
     const role = message?.role
     if (role !== "system" && role !== "developer" && role !== "user") continue
     const content = message?.content
-    // 字符串保持原文；数组要连图片 / 工具调用等非文本 part 一起算，
-    // 否则两个只有图片不同的会话会算出同一个 key
+    // 数组要连图片 / 工具调用一起算，否则只有图片不同的会话会撞 key。
     const serialized = typeof content === "string" ? content : JSON.stringify(content ?? "")
-    // 每条消息取全文摘要，避免长 system 把第一条 user 挤出 seed（不同会话会撞 key）
+    // 每条消息取摘要，避免长 system 把第一条 user 挤出 seed。
     const digest = createHash("sha1").update(serialized).digest("hex").slice(0, 16)
     parts.push(`${role}:${serialized.length}:${digest}`)
     if (role === "user") break
