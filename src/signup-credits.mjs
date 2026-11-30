@@ -16,16 +16,17 @@ const nextCheck = new Map()
 /** uid → 正在跑的检查；登录和续期同时触发时只发一轮请求 */
 const inflight = new Map()
 
-async function request(accessToken, method = "GET") {
+async function request(accessToken, method = "GET", signal) {
   return apiFetch(`${WEB_BASE}${CLAIM_PATH}`, {
     method,
     token: accessToken,
+    signal,
     ...(method === "POST" ? { json: {}, retries: 0 } : {}),
   })
 }
 
 /** 静默检查并领取；失败只写日志，不影响登录或对话 */
-export async function claimSignupCredits({ accessToken, uid, log } = {}) {
+export async function claimSignupCredits({ accessToken, uid, log, signal } = {}) {
   if (!accessToken) return
 
   const key = String(uid || accessToken.slice(-12) || "default")
@@ -36,9 +37,9 @@ export async function claimSignupCredits({ accessToken, uid, log } = {}) {
 
   const task = (async () => {
     try {
-      const status = unwrap(await request(accessToken))
+      const status = unwrap(await request(accessToken, "GET", signal))
       if (status?.claimable) {
-        const body = unwrap(await request(accessToken, "POST"))
+        const body = unwrap(await request(accessToken, "POST", signal))
         const credit = numberOrNull(body?.creditsAmount) ?? numberOrNull(body?.amount)
         const balance = numberOrNull(body?.creditBalance?.remainingCredits)
         const detail = credit !== null ? `：${credit}` : balance !== null ? `，当前余额 ${balance}` : ""
@@ -52,6 +53,7 @@ export async function claimSignupCredits({ accessToken, uid, log } = {}) {
       const endsAt = status?.endsAt ? Date.parse(status.endsAt) : NaN
       nextCheck.set(key, Number.isFinite(endsAt) ? Math.max(now, endsAt) + 2000 : now + 24 * HOUR)
     } catch (e) {
+      if (signal?.aborted) return
       const msg = errorText(e)
       if (ALREADY.test(msg)) {
         nextCheck.set(key, now + 24 * HOUR)

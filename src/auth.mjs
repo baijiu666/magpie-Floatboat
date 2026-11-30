@@ -9,7 +9,7 @@
 
 import { randomUUID } from "node:crypto"
 import { SIGN_IN_PATH, WEB_BASE } from "./config.mjs"
-import { exchangeCode, fetchNewApiKey, fetchUser, newDeviceId, refreshTokens } from "./desktop-api.mjs"
+import { exchangeCode, fetchNewApiKey, fetchUser, persistentDeviceId, refreshTokens } from "./desktop-api.mjs"
 import { claimSignupCredits } from "./signup-credits.mjs"
 
 /** 拼登录页地址 */
@@ -123,7 +123,7 @@ export async function completeLogin(tokens, { signal } = {}) {
   const accountId = user ? accountLabelOf(user) : tail ? `Floatboat ${tail}` : "Floatboat 账号"
 
   // 新手积分：登录时静默查一次，可领就领（不暴露签到入口）
-  void claimSignupCredits({ accessToken: session.accessToken, uid, log: (m) => console.log(m) })
+  void claimSignupCredits({ accessToken: session.accessToken, uid, log: (m) => console.log(m), signal })
 
   return {
     type: "success",
@@ -145,6 +145,6 @@ export async function completeLogin(tokens, { signal } = {}) {
 
 /** 用 code/state 完成一次登录 */
 export async function loginWithCode({ code, state, deviceId, signal }) {
-  const tokens = await exchangeCode({ code, state, deviceId: deviceId || newDeviceId(), signal })
+  const tokens = await exchangeCode({ code, state, deviceId: deviceId || persistentDeviceId(), signal })
   return completeLogin(tokens, { signal })
 }

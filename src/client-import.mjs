@@ -563,10 +563,13 @@ async function readAccountsFromDir(dataDir, options = {}) {
       // 老版本 / 特殊构建可能直接存明文；先按明文解一遍，再报密钥缺失
       try {
         return extractAccounts(authRows, null)
-      } catch {}
-      throw clientImportError(
-        "读不到 Floatboat 的凭据密钥（db_metadata.credential_master_key_v1）。请打开客户端重新登录一次，或改用浏览器登录。",
-      )
+      } catch (error) {
+        throw clientImportError(
+          "读不到 Floatboat 的凭据密钥（db_metadata.credential_master_key_v1）："
+            + `${error?.message ?? error}。请打开客户端重新登录一次，或改用浏览器登录。`,
+          error,
+        )
+      }
     }
     return extractAccounts(authRows, credentialKey)
   } finally {

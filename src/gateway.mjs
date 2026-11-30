@@ -15,7 +15,7 @@ import { tokenOf } from "./auth.mjs"
 import { emailOfAuth, fbk1Authorization } from "./fbk1.mjs"
 import { errorResponse, errorText, jsonResponse, redact, timeoutSignal } from "./http.mjs"
 
-/** uid → { key, at } */
+/** uid → { key, at, source } */
 const keyCache = new Map()
 /** uid → 正在重取的 key；同账号并发 401 只换一次 */
 const keyInflight = new Map()
@@ -78,7 +78,7 @@ export function invalidateKey(uid) {
  * 拿到可用的 sk- key：metadata → 内存缓存 → 向业务后端现取。
  * @returns {Promise<string>}
  */
-export async function ensureNewApiKey(auth, { force = false } = {}) {
+export async function ensureNewApiKey(auth, { force = false, signal } = {}) {
   const uid = cacheKeyOf(auth)
   const token = tokenOf(auth)
 
@@ -88,7 +88,17 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
     if (hit && Date.now() - hit.at < KEY_TTL_MS) return hit.key
 
     const fromAuth = keyFromAuth(auth)
-    if (fromAuth) return fromAuth
+    if (fromAuth && !token) return fromAuth
+    if (fromAuth && !hit) {
+      keyCache.set(uid, { key: fromAuth, at: Date.now(), source: "metadata" })
+      return fromAuth
+    }
+    if (fromAuth && hit.source === "metadata") {
+      if (hit.key !== fromAuth) {
+        keyCache.set(uid, { key: fromAuth, at: Date.now(), source: "metadata" })
+        return fromAuth
+      }
+    }
   }
 
   if (!token) {
@@ -104,8 +114,8 @@ export async function ensureNewApiKey(auth, { force = false } = {}) {
     return running
   }
   const generation = keyGenerations.get(uid) ?? 0
-  const task = fetchNewApiKey(token).then((key) => {
-    if ((keyGenerations.get(uid) ?? 0) === generation) keyCache.set(uid, { key, at: Date.now() })
+  const task = fetchNewApiKey(token, { signal }).then((key) => {
+    if ((keyGenerations.get(uid) ?? 0) === generation) keyCache.set(uid, { key, at: Date.now(), source: "fetched" })
     return key
   })
   keyInflight.set(uid, task)
@@ -166,8 +176,17 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     return { res, authz }
   }
 
-  let key = await ensureNewApiKey(auth)
+  let key = await ensureNewApiKey(auth, { signal: combined })
   let { res, authz } = await send(key)
+
+  const retryWithBareBearer = async () => {
+    if (!isAuthFailure(res) || !authz.usesFbk1) return false
+    await discardResponse(res)
+    ;({ res, authz } = await send(key, { useFbk1: false }))
+    if (isAuthFailure(res)) return false
+    fbk1Off.set(cacheKeyOf(currentAuth), Date.now() + FBK1_OFF_MS)
+    return true
+  }
 
   // 401 也可能只是 FBK1 token / 公钥失效：先原地重新取公钥再试一次，别急着换 sk- key
   if (isAuthFailure(res) && authz.usesFbk1) {
@@ -176,14 +195,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
   }
 
   // 两次 FBK1 都 401：用同一把 sk- key 走裸 Bearer，确认是不是 FBK1 自身的问题
-  if (isAuthFailure(res) && authz.usesFbk1) {
-    await discardResponse(res)
-    ;({ res, authz } = await send(key, { useFbk1: false }))
-    if (!isAuthFailure(res)) {
-      fbk1Off.set(cacheKeyOf(currentAuth), Date.now() + FBK1_OFF_MS)
-      return res
-    }
-  }
+  if (await retryWithBareBearer()) return res
 
   if (isAuthFailure(res)) {
     // key 被换掉 / 过期：换一次账号快照，重取 key，再试一次
@@ -193,7 +205,10 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     currentAuth = effective
     invalidateKey(effective?.uid || effective?.accountId || auth?.uid || auth?.accountId)
     try {
-      key = await ensureNewApiKey({ ...effective, metadata: { ...(effective?.metadata || {}), newapiKey: "" } }, { force: true })
+      key = await ensureNewApiKey(
+        { ...effective, metadata: { ...(effective?.metadata || {}), newapiKey: "" } },
+        { force: true, signal: combined },
+      )
     } catch (e) {
       const expired = e?.status === 400 || e?.status === 401 || e?.status === 403
       const status = expired ? 401 : e?.status || 502
@@ -208,13 +223,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     // 重试请求的错误保持原始取消/网络分类，不误写成“重取 key 失败”
     ;({ res, authz } = await send(key))
     // 新 key 仍被 FBK1 拒，但裸 Bearer 能用：临时关掉 FBK1，先保住聊天
-    if (isAuthFailure(res) && authz.usesFbk1) {
-      await discardResponse(res)
-      ;({ res, authz } = await send(key, { useFbk1: false }))
-      if (!isAuthFailure(res)) {
-        fbk1Off.set(cacheKeyOf(currentAuth), Date.now() + FBK1_OFF_MS)
-      }
-    }
+    await retryWithBareBearer()
   }
 
   if (res.status === 401) {

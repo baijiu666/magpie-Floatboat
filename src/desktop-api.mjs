@@ -10,8 +10,15 @@
 //
 // ⚠ 响应外层包裹各接口不统一（有的直接给对象，有的套 data / user），一律用 unwrap 归一。
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
+
 import { WEB_BASE } from "./config.mjs"
 import { ApiError, apiFetch, deepFind, numberOrNull } from "./http.mjs"
+
+const DEVICE_ID_FILE = join(homedir(), ".config", "magpie", "floatboat-device.json")
+const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/iu
 
 /** 剥掉 {code,message,data} / {success,data} 这类外层 */
 export function unwrap(body) {
@@ -20,10 +27,24 @@ export function unwrap(body) {
   return body
 }
 
-/** 生成一个稳定的设备 id（客户端也是这么上报的） */
-export function newDeviceId() {
-  const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("")
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`
+/** 本机设备 id：首次生成后写入用户配置目录，之后复用（客户端也是这么上报的） */
+export function persistentDeviceId(file = DEVICE_ID_FILE) {
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8"))
+    const value = String(saved?.deviceId ?? "").trim()
+    if (DEVICE_ID_PATTERN.test(value)) return value
+  } catch {}
+
+  const created = `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ deviceId: created }), "utf8")
+  } catch {}
+  return created
+}
+
+function hex(length) {
+  return Array.from({ length }, () => Math.floor(Math.random() * 16).toString(16)).join("")
 }
 
 function tokensOf(raw) {
@@ -98,6 +119,7 @@ export async function fetchNewApiKey(accessToken, { signal } = {}) {
     json: {},
     token: accessToken,
     signal,
+    retries: 0,
   })
   const key = extractApiKey(raw)
   if (!key) {

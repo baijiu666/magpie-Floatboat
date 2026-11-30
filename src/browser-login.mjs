@@ -35,7 +35,7 @@ const WIN_EXES = [
   "msedge.exe",
 ]
 
-/** 注册表查询结果缓存：一次登录里 findBrowser 只查一遍，不在每次点击时重跑 reg.exe */
+/** 注册表查询缓存：只缓存命中的路径；未命中的不缓存，用户安装浏览器后仍能发现 */
 const registryCache = new Map()
 
 /** 注册表键的完整路径（单独抽出来，防止模板字符串把反斜杠吃掉） */
@@ -66,7 +66,7 @@ function registryAppPath(exe) {
     }
     if (found) break
   }
-  registryCache.set(exe, found)
+  if (found) registryCache.set(exe, found)
   return found
 }
 
