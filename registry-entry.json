@@ -1,5 +1,5 @@
 {
-  "package": "magpie-floatboat",
+  "package": "@baijiu666/magpie-floatboat",
   "name": "Floatboat",
   "providers": [
     "floatboat"
