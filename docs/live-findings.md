@@ -2,7 +2,7 @@
 
 > 方法：从本机 Floatboat 桌面端 `%APPDATA%\floatboat\.floatboat\app.db` 解出真实凭据，
 > 直接打上游接口 + 通过本机 magpie 0.1.4445 实测。**全部是实测，没有推断。**
-> 账号：3380553142@qq.com（free，无订阅）。
+> 账号：user@example.com（free，无订阅）。
 
 ## 一、凭据是怎么拿到的（不用用户重新登录）
 
@@ -67,7 +67,7 @@ Chromium Local State.os_crypt.encrypted_key
 
 ## 五、接入 magpie 实测
 
-- `magpie plugin list` → `floatboat (Floatboat, 13 models) signed in as 3380553142@qq.com` ✓
+- `magpie plugin list` → `floatboat (Floatboat, 13 models) signed in as user@example.com` ✓
 - 重启后 `GET 127.0.0.1:3425/v1/models` → 出现全部 13 个 `floatboat/*` ✓
 - `POST 127.0.0.1:3425/v1/chat/completions`（model=`floatboat/gpt-6.1-sol`）
   → 问「1+1等于几」回答「2」，usage 正常 ✓

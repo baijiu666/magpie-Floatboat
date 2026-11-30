@@ -62,7 +62,7 @@ export async function refreshTokens({ refreshToken, signal }) {
 /**
  * 当前用户 + 积分余额
  *
- * 实测（2026-11-20，本机账号 3380553142）：user/me 返回 data 下
+ * 实测（2026-11-20，本机账号 account-1）：user/me 返回 data 下
  *   id / name / email / image / isAdmin / canUseUnlimitedMode / newapiUserId
  *   credits {state, remainingCredits, canUseUnlimitedMode, source:"newapi", refreshedAt}
  *   billing {hasActiveSubscription, membershipLevel, planCode, expiresAt, ...}
