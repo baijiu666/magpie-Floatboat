@@ -343,7 +343,6 @@ test("FBK1 连续 401 时用同一把 sk- key 回退裸 Bearer，并临时禁用
       assert.match(chatAuth[1], /^Bearer fbk1\./)
       assert.equal(chatAuth[2], "Bearer sk-abc")
 
-      // 冷却期内直接走裸 Bearer，不再取公钥
       const second = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
         method: "POST",
         body: JSON.stringify({ model: "lite", messages: [] }),

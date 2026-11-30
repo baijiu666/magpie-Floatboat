@@ -17,7 +17,6 @@ test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
         body: JSON.stringify({ model: "deepseek-flash", messages: [{ role: "user", content: "hi" }], stream: true }),
       })
       assert.equal(res.status, 200)
-      // SSE 必须原样透传
       assert.match(await res.text(), /data: \[DONE\]/)
 
       assert.equal(calls.length, 1)
@@ -43,7 +42,6 @@ test("网关 401 时会重取 key 并重试一次，仍失败则回 401 + sign-i
         gatewayHits++
         return new Response(JSON.stringify({ error: { message: "Authentication failed." } }), { status: 401 })
       }
-      // floatboat 取 key 的接口
       if (url.includes("/api/desktop/newapi/key")) {
         return new Response(JSON.stringify({ api_key: "sk-fresh" }), { status: 200 })
       }
@@ -57,7 +55,6 @@ test("网关 401 时会重取 key 并重试一次，仍失败则回 401 + sign-i
       })
       assert.equal(res.status, 401)
       assert.equal(res.headers.get("x-magpie-sign-in"), "expired")
-      // 第一次用旧 key，第二次用重取到的新 key
       assert.equal(gatewayHits, 2)
       const authz = calls.filter((c) => c.url.includes("newapi.aoe.chat")).map((c) => c.init.headers.get("authorization"))
       assert.deepEqual(authz, ["Bearer sk-stale", "Bearer sk-fresh"])

@@ -60,7 +60,6 @@ test("completeLogin 把 email 写进 metadata（FBK1 取公钥要用）", async 
       const result = await completeLogin({ accessToken: "tok", refreshToken: "r", expiresIn: 900 })
       assert.equal(result.metadata.email, "user@example.com")
       assert.equal(result.metadata.newapiKey, "sk-x")
-      // 等静默领取的 fire-and-forget 请求在桩还生效时结束
       await new Promise((resolve) => setTimeout(resolve, 10))
     },
   )
