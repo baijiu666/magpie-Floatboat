@@ -22,6 +22,10 @@ magpie plugin add github:baijiu666/magpie-Floatboat
 
 作为 magpie 插件加载后，在 provider 列表里选择 Floatboat，按提示登录即可。
 
+## 批量登录 / 导出
+
+在仓库根目录双击 `scripts\login-accounts.cmd`，逐个账号登录；或用 `node scripts/export-accounts.mjs` 导出本机账号。生成 `accounts.jsonl` 后，在 Floatboat 的「导入账号」里选它。
+
 ## 自检
 
 在仓库根目录运行：
