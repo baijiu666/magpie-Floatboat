@@ -1,7 +1,16 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { EventEmitter } from "node:events"
+import { existsSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { isAbsolute, win32 } from "node:path"
-import { findBrowser, ensureStateInUrl, registryKeyPaths, HOOK_SOURCE } from "../src/browser-login.mjs"
+import {
+  chromiumDeepLinkLogin,
+  findBrowser,
+  ensureStateInUrl,
+  registryKeyPaths,
+  HOOK_SOURCE,
+} from "../src/browser-login.mjs"
 
 const WIN_ENV = {
   PROGRAMFILES: "C:\\Program Files",
@@ -86,4 +95,37 @@ test("ensureStateInUrl：缺 state 时补回，已有/非登录页不动", () =>
     ensureStateInUrl("https://evil.example/desktop-sign-in", "s1", "https://floatboat.ai"),
     "https://evil.example/desktop-sign-in",
   )
+})
+
+test("浏览器登录关闭自动化特征，使用临时 profile 且结束后删除", async () => {
+  let args = []
+  const child = new EventEmitter()
+  Object.assign(child, { pid: null, exitCode: null, signalCode: null })
+  child.kill = () => {
+    child.exitCode = 0
+    return true
+  }
+  const spawnImpl = (_exe, list) => {
+    args = list
+    process.nextTick(() => child.emit("exit", 0))
+    return child
+  }
+  await assert.rejects(
+    chromiumDeepLinkLogin({
+      browser: { path: "fake-browser", name: "Fake" },
+      url: "https://floatboat.ai/desktop-sign-in?state=s1",
+      timeoutMs: 5000,
+      spawnImpl,
+    }),
+    /登录窗口已在运行，请关闭后重试/,
+  )
+  const profileArg = args.find((arg) => arg.startsWith("--user-data-dir="))
+  assert.ok(profileArg, "启动参数应带 --user-data-dir")
+  const profile = profileArg.slice("--user-data-dir=".length)
+  assert.ok(profile.startsWith(tmpdir()), "profile 应建在系统临时目录")
+  assert.ok(args.includes("--disable-blink-features=AutomationControlled"))
+  assert.ok(args.includes("--no-first-run"))
+  assert.ok(args.includes("--no-default-browser-check"))
+  assert.ok(!args.some((arg) => arg.startsWith("--enable-automation")))
+  assert.equal(existsSync(profile), false)
 })

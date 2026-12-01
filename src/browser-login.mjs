@@ -388,7 +388,7 @@ export function ensureStateInUrl(rawUrl, state, origin = "") {
   }
 }
 
-export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal }) {
+export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal, spawnImpl = spawn }) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
   signal?.throwIfAborted?.()
 
@@ -400,7 +400,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
   let child
   try {
-    child = spawn(
+    child = spawnImpl(
       browser.path,
       [
         `--remote-debugging-port=${port}`,
@@ -410,15 +410,14 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
         "--disable-extensions",
         "--disable-background-networking",
         "--disable-features=Translate,MediaRouter",
+        "--disable-blink-features=AutomationControlled",
         url,
       ],
       { stdio: "ignore", windowsHide: false },
     )
-  } catch (e) {
-    try {
-      rmSync(profile, { recursive: true, force: true })
-    } catch {}
-    throw e
+  } catch (error) {
+    rmSync(profile, { recursive: true, force: true })
+    throw error
   }
 
   let spawnError = null
@@ -522,9 +521,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
       if (signal?.aborted) throw new Error("登录已取消")
       if (spawnError) throw new Error(`浏览器启动失败：${spawnError.message}`)
       if (exited) {
-        throw new Error(
-          "浏览器已退出（可能把登录页交给了已运行的实例）。请关闭所有浏览器窗口后重试，或改用「从本机导入」。",
-        )
+        throw new Error("登录窗口已在运行，请关闭后重试。也可以改用「从本机导入」。")
       }
       await attachAll()
 
