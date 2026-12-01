@@ -20,6 +20,9 @@ const WIN_EXES = [
   "UCBrowser.exe",
   "Quark.exe",
   "msedge.exe",
+  "browser.exe",
+  "whale.exe",
+  "Arc.exe",
 ]
 
 const registryCache = new Map()
@@ -79,7 +82,10 @@ function browserCandidates({ platform = process.platform, env = process.env, loo
     add("Chrome", joinPath(pf, "Google", "Chrome", "Application", "chrome.exe"))
     add("Chrome", joinPath(pf86, "Google", "Chrome", "Application", "chrome.exe"))
     add("Chrome", joinPath(local, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome Canary", joinPath(local, "Google", "Chrome SxS", "Application", "chrome.exe"))
     add("Chromium", joinPath(local, "Chromium", "Application", "chrome.exe"))
+    add("Chromium", joinPath(pf, "Chromium", "Application", "chrome.exe"))
+    add("Chromium", joinPath(pf86, "Chromium", "Application", "chrome.exe"))
     add("360极速浏览器X", joinPath(local, "360ChromeX", "Chrome", "Application", "360ChromeX.exe"))
     add("360浏览器", joinPath(local, "360Chrome", "Chrome", "Application", "360chrome.exe"))
     add("360安全浏览器", joinPath(roaming, "secoresdk", "360se6", "Application", "360se.exe"))
@@ -95,27 +101,46 @@ function browserCandidates({ platform = process.platform, env = process.env, loo
     add("Maxthon", joinPath(roaming, "Maxthon3", "Bin", "Maxthon.exe"))
     add("UC浏览器", joinPath(local, "UCBrowser", "Application", "UCBrowser.exe"))
     add("夸克浏览器", joinPath(local, "Quark", "Quark.exe"))
+    add("Yandex", joinPath(local, "Yandex", "YandexBrowser", "Application", "browser.exe"))
+    add("Whale", joinPath(local, "Naver", "Naver Whale", "Application", "whale.exe"))
+    add("Arc", joinPath(local, "Arc", "Arc.exe"))
     add("Edge", joinPath(pf86, "Microsoft", "Edge", "Application", "msedge.exe"))
     add("Edge", joinPath(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
+    add("Edge", joinPath(local, "Microsoft", "Edge", "Application", "msedge.exe"))
     return dedupe(list)
   }
 
   if (platform === "darwin") {
     return [
       ["Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+      ["Chrome Canary", "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"],
       ["Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"],
       ["Brave", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"],
       ["Vivaldi", "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
+      ["Opera", "/Applications/Opera.app/Contents/MacOS/Opera"],
       ["Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+      ["Yandex", "/Applications/Yandex.app/Contents/MacOS/Yandex"],
+      ["Whale", "/Applications/Whale.app/Contents/MacOS/Whale"],
+      ["Arc", "/Applications/Arc.app/Contents/MacOS/Arc"],
     ].map(([name, path]) => ({ name, path }))
   }
 
   return [
     ["Chrome", "/usr/bin/google-chrome"],
+    ["Chrome", "/usr/bin/google-chrome-stable"],
+    ["Chrome", "/usr/bin/google-chrome-beta"],
+    ["Chrome", "/opt/google/chrome/chrome"],
     ["Chromium", "/usr/bin/chromium"],
     ["Chromium", "/usr/bin/chromium-browser"],
+    ["Chromium", "/snap/bin/chromium"],
     ["Brave", "/usr/bin/brave-browser"],
+    ["Brave", "/usr/bin/brave"],
+    ["Vivaldi", "/usr/bin/vivaldi"],
+    ["Vivaldi", "/usr/bin/vivaldi-stable"],
+    ["Opera", "/usr/bin/opera"],
     ["Edge", "/usr/bin/microsoft-edge"],
+    ["Edge", "/usr/bin/microsoft-edge-stable"],
+    ["Yandex", "/usr/bin/yandex-browser"],
   ].map(([name, path]) => ({ name, path }))
 }
 
