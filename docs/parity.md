@@ -31,3 +31,11 @@
 | 聊天链路本地开销 | 仅 FBK1 公钥（缓存到过期前 2 分钟）与 key 缓存 | `src/gateway.mjs` |
 
 不可压缩：上游推理时间、网关 RTT。
+
+## 生图能力（2026-12-09 核查）
+
+结论：无生图能力。
+
+- 桌面端常量表 21 条（`mainRuntime-B-JpHot1.js` 的 `DEFAULT_MODEL_MULTIPLIERS` 等），全部文本模型；客户端没有生图页面或图片模型。
+- `GET /v1/models` 404 `feature_not_supported`；`GET /api/models` 需要 New API 会话 access token。
+- 实测 `POST https://newapi.aoe.chat/v1/images/generations`：`gpt-image-2`、`seedream-4`、`dall-e-3` 全部 403 `access_denied`；同一 key 的 `/v1/chat/completions` 也 403（含 fbk1 与裸 Bearer 两种头），说明拒绝在 key/账号级，无法据此区分是否有图片通道。客户端目录没有图像模型，插件不提供生图。
