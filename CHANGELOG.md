@@ -6,7 +6,7 @@
 - **名称与倍率**：显示名取 `DEFAULT_MODEL_ALIASES`，倍率取 `DEFAULT_MODEL_MULTIPLIERS`，上下文取 `DEFAULT_MODEL_CONTEXT_WINDOWS`（全部 1,000,000）。新增别名表把旧 id 收敛到上游 id。
 - **运行时拉目录**：`provider.models` 先打 `GET /v1/models`；成功按上游 id 建表并缓存 10 分钟；失败抛错，宿主日志出现 `provider.models: 上游模型目录不可用：HTTP 404`，模型由 `config` 的内置目录提供。不设 `magpie.fellBack`：实测该标记让宿主保留旧列表，13 条目录不会升到 21 条。
 - **Pro 专属**：`gemini-4-hydrogen`、`gemini-4-argon`、`gpt-6-astra`、`claude-sonnet-5-5` 标 `disabled`；请求这些 id 直接 403 `model_requires_subscription`，不打上游。
-- **额度**：上游只给 `remainingCredits`，没有总量。删掉 `Math.max(500, credits)` 伪造总量，改成文字窗口 `{name:"积分", display}`；`plan` 取清单 `subscription.plans`，`until` 取 `billing.expiresAt`。
+- **额度**：`/api/desktop/user/me` 只给 `credits.remainingCredits`，没有总量（原文与桌面端 `Qai` 组件见 `docs/reverse/floatboat/quota.md`）。删掉 `Math.max(500, credits)` 伪造总量，改成文字窗口 `{name:"积分", display}`；`plan` 取清单 `subscription.plans`，`until` 取 `billing.expiresAt`。
 - **性能**：目录缓存；`usage` 的 `user/me` 缓存 60 秒并按账号合并并发；`withExportAction` 只留 `src/export-accounts.mjs` 一份。
 - **超时**：去掉聊天链路的本地 600 秒上限，只跟随宿主 signal。
 - **浏览器**：登录改用 `browser-runtime` 的 `launchChromiumLoginWindow`，删除第二套浏览器发现、profile 与进程回收；端口连续 3 次不可达或 page 目标连续 3 次为 0 时立即结束等待。

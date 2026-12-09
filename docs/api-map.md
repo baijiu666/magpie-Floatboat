@@ -4,6 +4,7 @@
 
 - [protocol.md](./reverse/floatboat/protocol.md) —— 接口、鉴权、本机客户端
 - [capabilities.md](./reverse/floatboat/capabilities.md) —— 模型目录与对账
+- [quota.md](./reverse/floatboat/quota.md) —— 额度字段与桌面端算法
 - [endpoints.json](./reverse/floatboat/endpoints.json) —— 地址清单
 - [captures/](./reverse/floatboat/captures/) —— 抓包样本
 
