@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { CHAT_TIMEOUT_MS, GATEWAY_BASE, KEY_TTL_MS, USER_AGENT } from "./config.mjs"
+import { KEY_TTL_MS } from "./config.mjs"
+import { GATEWAY_BASE, PROVIDER_ID, USER_AGENT } from "./manifest.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
 import { tokenOf } from "./auth.mjs"
 import { emailOfAuth, fbk1Authorization } from "./fbk1.mjs"
-import { errorResponse, errorText, jsonResponse, redact, timeoutSignal } from "./http.mjs"
+import { errorResponse, errorText, jsonResponse, redact } from "./http.mjs"
 
 const keyCache = new Map()
 const keyInflight = new Map()
@@ -105,7 +106,7 @@ export async function ensureNewApiKey(auth, { force = false, signal } = {}) {
 
 export async function forwardChat({ path, method, body, headers, auth, getAuth, signal }) {
   const target = `${GATEWAY_BASE}${path}`
-  const combined = timeoutSignal(CHAT_TIMEOUT_MS, signal)
+  const combined = signal
 
   let currentAuth = auth
   const isAuthFailure = (r) => r.status === 401 || r.status === 403
@@ -200,7 +201,7 @@ export function modelsResponse(table) {
     id: m.id,
     object: "model",
     created: 0,
-    owned_by: "floatboat",
+    owned_by: PROVIDER_ID,
     name: m.name,
   }))
   return jsonResponse({ object: "list", data }, 200, { "content-type": "application/json; charset=utf-8" })

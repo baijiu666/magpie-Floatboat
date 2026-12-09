@@ -1,4 +1,5 @@
-import { API_TIMEOUT_MS, USER_AGENT } from "./config.mjs"
+import { CONTROL_TIMEOUT_MS } from "./config.mjs"
+import { USER_AGENT, WEB_BASE } from "./manifest.mjs"
 
 export class ApiError extends Error {
   constructor(status, code, message, body) {
@@ -72,7 +73,7 @@ export async function apiFetch(url, o = {}) {
     headers: extra = {},
     token,
     signal,
-    timeoutMs = API_TIMEOUT_MS,
+    timeoutMs = CONTROL_TIMEOUT_MS,
     retries: rawRetries = 2,
   } = o
   const retries = Math.max(0, Math.trunc(Number(rawRetries)) || 0)
@@ -80,6 +81,8 @@ export async function apiFetch(url, o = {}) {
   const headers = {
     accept: "application/json",
     "user-agent": USER_AGENT,
+    origin: WEB_BASE,
+    referer: `${WEB_BASE}/`,
     ...(json !== undefined ? { "content-type": "application/json" } : {}),
     ...(token ? { authorization: `Bearer ${token}` } : {}),
     ...extra,

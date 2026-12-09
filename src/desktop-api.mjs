@@ -2,10 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { WEB_BASE } from "./config.mjs"
+import { PATHS } from "./config.mjs"
+import { WEB_BASE } from "./manifest.mjs"
 import { ApiError, apiFetch, deepFind, numberOrNull } from "./http.mjs"
 
-const DEVICE_ID_FILE = join(homedir(), ".config", "magpie", "floatboat-device.json")
+const DEVICE_ID_FILE = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "magpie", "floatboat-device.json")
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/iu
 
 export function unwrap(body) {
@@ -56,15 +57,15 @@ async function postTokens(path, json, signal) {
 }
 
 export async function exchangeCode({ code, state, deviceId, signal }) {
-  return postTokens("/api/desktop/auth/exchange", { code, state, deviceId: deviceId ?? null }, signal)
+  return postTokens(PATHS.exchange, { code, state, deviceId: deviceId ?? null }, signal)
 }
 
 export async function refreshTokens({ refreshToken, signal }) {
-  return postTokens("/api/desktop/auth/refresh", { refresh_token: refreshToken }, signal)
+  return postTokens(PATHS.refresh, { refresh_token: refreshToken }, signal)
 }
 
 export async function fetchUser(accessToken, { signal } = {}) {
-  const raw = await apiFetch(`${WEB_BASE}/api/desktop/user/me`, { token: accessToken, signal })
+  const raw = await apiFetch(`${WEB_BASE}${PATHS.user}`, { token: accessToken, signal })
   const body = unwrap(raw)
   const user = body?.user ?? body
 
@@ -82,11 +83,12 @@ export async function fetchUser(accessToken, { signal } = {}) {
     credits: numberOrNull(creditsObj?.remainingCredits),
     hasActiveSubscription: billing?.hasActiveSubscription === true,
     membershipLevel: typeof billing?.membershipLevel === "string" ? billing.membershipLevel : null,
+    expiresAt: typeof billing?.expiresAt === "string" ? billing.expiresAt : null,
   }
 }
 
 export async function fetchNewApiKey(accessToken, { signal } = {}) {
-  const raw = await apiFetch(`${WEB_BASE}/api/desktop/newapi/key`, {
+  const raw = await apiFetch(`${WEB_BASE}${PATHS.newapiKey}`, {
     method: "POST",
     json: {},
     token: accessToken,
@@ -107,4 +109,37 @@ function extractApiKey(raw) {
     if (typeof c === "string" && c.trim()) return c.trim()
   }
   return null
+}
+
+const USER_CACHE_TTL_MS = 60_000
+const userCache = new Map()
+const userInflight = new Map()
+
+export function resetUserCache() {
+  userCache.clear()
+  userInflight.clear()
+}
+
+function pruneUserCache(now) {
+  if (userCache.size < 64) return
+  for (const [key, entry] of userCache) if (now - entry.at >= USER_CACHE_TTL_MS) userCache.delete(key)
+}
+
+export async function fetchUserCached(accessToken, { signal, now = Date.now() } = {}) {
+  const key = String(accessToken ?? "")
+  const hit = userCache.get(key)
+  if (hit && now - hit.at < USER_CACHE_TTL_MS) return hit.user
+  const running = userInflight.get(key)
+  if (running) return running
+  const task = fetchUser(accessToken, { signal })
+    .then((user) => {
+      pruneUserCache(now)
+      userCache.set(key, { user, at: now })
+      return user
+    })
+    .finally(() => {
+      if (userInflight.get(key) === task) userInflight.delete(key)
+    })
+  userInflight.set(key, task)
+  return task
 }

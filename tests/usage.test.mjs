@@ -2,22 +2,20 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildUsage, usageError } from "../src/usage.mjs"
 
-test("有积分时只给一条进度条", () => {
+test("只有余额时给文字窗口，不伪造总量与已用", () => {
   const usage = buildUsage(
-    { credits: 200, membershipLevel: "free", hasActiveSubscription: false, email: "a@b.c" },
+    { credits: 448, membershipLevel: "free", hasActiveSubscription: false, email: "a@b.c" },
     { accountId: "a@b.c" },
   )
   assert.equal(usage.plan, "Free")
+  assert.equal(usage.user, "a@b.c")
   assert.equal(usage.balance, undefined)
   assert.equal(usage.windows.length, 1)
-  assert.deepEqual(usage.windows[0], { name: "积分", used: 60, amount: 300, limit: 500, unit: "积分" })
+  assert.deepEqual(usage.windows[0], { name: "积分", display: "448" })
 })
 
-test("474 按 500 算剩余；超过 500 时以余额为分母", () => {
-  const [small] = buildUsage({ credits: 474 }).windows
-  const [large] = buildUsage({ credits: 700 }).windows
-  assert.deepEqual({ used: small.used, amount: small.amount, limit: small.limit }, { used: 5, amount: 26, limit: 500 })
-  assert.deepEqual({ used: large.used, amount: large.amount, limit: large.limit }, { used: 0, amount: 0, limit: 700 })
+test("大数字带千分位，宿主原样输出", () => {
+  assert.equal(buildUsage({ credits: 12996 }).windows[0].display, "12,996")
 })
 
 test("上游没说余额时不报 0，给一条 aside 文本窗口", () => {
@@ -25,15 +23,23 @@ test("上游没说余额时不报 0，给一条 aside 文本窗口", () => {
   assert.equal(usage.balance, undefined)
   assert.equal(usage.windows.length, 1)
   assert.equal(usage.windows[0].aside, true)
-  assert.equal(usage.windows[0].used, 0)
-  assert.equal(usage.windows[0].balance, undefined)
+  assert.equal(usage.windows[0].limit, undefined)
+  assert.equal(usage.windows[0].used, undefined)
   assert.match(usage.windows[0].display, /没有返回余额/)
 })
 
-test("会员等级映射到 plan", () => {
+test("套餐名来自清单的 plans，按 membershipLevel 取", () => {
+  assert.equal(buildUsage({ credits: 1, membershipLevel: "free" }).plan, "Free")
   assert.equal(buildUsage({ credits: 1, membershipLevel: "pro" }).plan, "Pro")
-  assert.equal(buildUsage({ credits: 1, hasActiveSubscription: true }).plan, "会员")
-  assert.equal(buildUsage({ credits: 1 }).plan, "免费")
+  assert.equal(buildUsage({ credits: 1, membershipLevel: "max" }).plan, "Max")
+  assert.equal(buildUsage({ credits: 1, membershipLevel: "unknown" }).plan, "Free")
+  assert.equal(buildUsage({ credits: 1, hasActiveSubscription: true }).plan, "Max")
+})
+
+test("到期时间来自 billing.expiresAt", () => {
+  const usage = buildUsage({ credits: 1, expiresAt: "2026-12-31T00:00:00.000Z" })
+  assert.equal(usage.until, "2026-12-31T00:00:00.000Z")
+  assert.equal(buildUsage({ credits: 1 }).until, undefined)
 })
 
 test("错误卡片不夹带 token，signIn 只认契约三个值", () => {

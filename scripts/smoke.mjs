@@ -7,7 +7,7 @@ await plugin.config(cfg)
 const provider = cfg.provider?.floatboat
 if (!provider) throw new Error("config 钩子没有写出 provider")
 const modelCount = Object.keys(provider.models || {}).length
-if (modelCount !== 13) throw new Error(`模型表应为 13 个，实际 ${modelCount}`)
+if (modelCount !== 21) throw new Error(`模型表应为 21 个，实际 ${modelCount}`)
 
 const auth = {
   access: "fake-access-token",
@@ -33,7 +33,7 @@ const badJson = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions"
 })
 if (badJson.status !== 400) throw new Error(`坏 JSON 应返回 400，实际 ${badJson.status}`)
 
-const pinned = await plugin.provider.models({}, { auth })
-if (Object.keys(pinned).length !== modelCount) throw new Error("provider.models 与静态表不一致")
+const pinned = await plugin.provider.models({}, {})
+if (Object.keys(pinned).length !== modelCount) throw new Error("provider.models 与内置目录条数不一致")
 
 console.log(JSON.stringify({ ok: true, models: modelCount, providerName: provider.name, plan: "smoke" }))

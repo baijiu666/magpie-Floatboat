@@ -1,33 +1,38 @@
-const LEVEL_LABEL = {
-  free: "Free",
-  lite: "Lite",
-  plus: "Plus",
-  pro: "Pro",
-  max: "Max",
+import { PROVIDER_META } from "./manifest.mjs"
+
+const PLAN_LEVEL_INDEX = { free: 0, lite: 1, plus: 2, pro: 3, max: 4 }
+
+const CREDIT_WINDOW_NAME = "积分"
+
+function plansOf() {
+  const plans = PROVIDER_META.subscription?.plans
+  return Array.isArray(plans) && plans.length > 0 ? plans : ["Free"]
+}
+
+function planNameOf(user, plans = plansOf()) {
+  const level = String(user?.membershipLevel ?? "").trim().toLowerCase()
+  const index = PLAN_LEVEL_INDEX[level]
+  if (index !== undefined && plans[index]) return plans[index]
+  if (user?.hasActiveSubscription === true) return plans[plans.length - 1] ?? plans[0]
+  return plans[0]
 }
 
 export function buildUsage(user, { accountId } = {}) {
-  const credits =
-    typeof user?.credits === "number" && Number.isFinite(user.credits) ? user.credits : null
+  const credits = typeof user?.credits === "number" && Number.isFinite(user.credits) ? user.credits : null
 
-  let windows
-  if (credits === null) {
-    windows = [{ name: "积分", used: 0, aside: true, display: "上游没有返回余额", unit: "积分" }]
-  } else {
-    const limit = Math.max(500, credits)
-    const amount = limit - credits
-    windows = [
-      { name: "积分", used: Math.round((amount / limit) * 100), amount, limit, unit: "积分" },
-    ]
-  }
+  const windows =
+    credits === null
+      ? [{ name: CREDIT_WINDOW_NAME, aside: true, display: "上游没有返回余额" }]
+      : [{ name: CREDIT_WINDOW_NAME, display: credits.toLocaleString("en-US") }]
 
-  const level = LEVEL_LABEL[String(user?.membershipLevel || "").toLowerCase()] ?? null
-  const plan = level ?? (user?.hasActiveSubscription ? "会员" : "免费")
+  const until = typeof user?.expiresAt === "string" && user.expiresAt ? new Date(user.expiresAt) : null
+  const untilIso = until && Number.isFinite(until.getTime()) ? until.toISOString() : ""
 
   return {
-    plan,
+    plan: planNameOf(user),
     user: accountId || user?.email || user?.name || undefined,
     windows,
+    ...(untilIso ? { until: untilIso } : {}),
   }
 }
 

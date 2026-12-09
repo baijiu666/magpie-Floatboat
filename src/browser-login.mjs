@@ -1,193 +1,28 @@
-import { spawn, execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, posix, win32 } from "node:path"
-import { createServer } from "node:net"
+import { basename } from "node:path"
+import { findChromiumBrowser, launchChromiumLoginWindow, waitForCondition } from "./browser-runtime.mjs"
 
-const WIN_EXES = [
-  "chrome.exe",
-  "360ChromeX.exe",
-  "360chrome.exe",
-  "360se.exe",
-  "QQBrowser.exe",
-  "Brave.exe",
-  "vivaldi.exe",
-  "opera.exe",
-  "SogouExplorer.exe",
-  "2345Explorer.exe",
-  "liebao.exe",
-  "Maxthon.exe",
-  "UCBrowser.exe",
-  "Quark.exe",
-  "msedge.exe",
-  "browser.exe",
-  "whale.exe",
-  "Arc.exe",
-]
+const BROWSER_NAMES = new Map([
+  ["chrome.exe", "Chrome"],
+  ["msedge.exe", "Edge"],
+  ["brave.exe", "Brave"],
+  ["vivaldi.exe", "Vivaldi"],
+  ["opera.exe", "Opera"],
+  ["chromium.exe", "Chromium"],
+  ["whale.exe", "Whale"],
+  ["arc.exe", "Arc"],
+])
 
-const registryCache = new Map()
-
-export function registryKeyPaths(exe, root) {
-  return [
-    `${root}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
-    `${root}\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
-  ]
-}
-
-function registryAppPath(exe) {
-  if (process.platform !== "win32") return ""
-  if (registryCache.has(exe)) return registryCache.get(exe)
-
-  let found = ""
-  for (const root of ["HKCU", "HKLM"]) {
-    for (const key of registryKeyPaths(exe, root)) {
-      try {
-        const out = execFileSync("reg", ["query", key, "/ve"], { encoding: "utf8", timeout: 800, stdio: ["ignore", "pipe", "ignore"] })
-        const line = out.split("\n").find((l) => /REG_SZ/i.test(l))
-        const path = line?.split("REG_SZ")[1]?.trim()
-        if (path && existsSync(path)) {
-          found = path
-          break
-        }
-      } catch {}
-    }
-    if (found) break
-  }
-  if (found) registryCache.set(exe, found)
-  return found
-}
-
-function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath, deadline = Infinity } = {}) {
-  const local = env.LOCALAPPDATA || ""
-  const roaming = env.APPDATA || ""
-  const pf = env.PROGRAMFILES || ""
-  const pf86 = env["PROGRAMFILES(X86)"] || env["ProgramFiles(x86)"] || ""
-  const list = []
-  const joinPath = platform === "win32" ? win32.join : posix.join
-  const add = (name, path) => {
-    if (typeof path !== "string" || !path) return
-    const absolute = platform === "win32" ? win32.isAbsolute(path) : posix.isAbsolute(path)
-    if (absolute) list.push({ name, path })
-  }
-
-  if (platform === "win32") {
-    for (const exe of WIN_EXES) {
-      if (Date.now() > deadline) break
-      const fromRegistry = lookup(exe)
-      if (fromRegistry) {
-        add(exe.replace(/\.exe$/i, ""), fromRegistry)
-        break
-      }
-    }
-    add("Chrome", joinPath(pf, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chrome", joinPath(pf86, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chrome", joinPath(local, "Google", "Chrome", "Application", "chrome.exe"))
-    add("Chrome Canary", joinPath(local, "Google", "Chrome SxS", "Application", "chrome.exe"))
-    add("Chromium", joinPath(local, "Chromium", "Application", "chrome.exe"))
-    add("Chromium", joinPath(pf, "Chromium", "Application", "chrome.exe"))
-    add("Chromium", joinPath(pf86, "Chromium", "Application", "chrome.exe"))
-    add("360极速浏览器X", joinPath(local, "360ChromeX", "Chrome", "Application", "360ChromeX.exe"))
-    add("360浏览器", joinPath(local, "360Chrome", "Chrome", "Application", "360chrome.exe"))
-    add("360安全浏览器", joinPath(roaming, "secoresdk", "360se6", "Application", "360se.exe"))
-    add("QQ浏览器", joinPath(local, "Tencent", "QQBrowser", "Application", "QQBrowser.exe"))
-    add("Brave", joinPath(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
-    add("Brave", joinPath(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
-    add("Vivaldi", joinPath(local, "Vivaldi", "Application", "vivaldi.exe"))
-    add("Opera", joinPath(local, "Programs", "Opera", "opera.exe"))
-    add("Opera", joinPath(roaming, "Opera Software", "Opera Stable", "opera.exe"))
-    add("搜狗浏览器", joinPath(local, "SogouExplorer", "SogouExplorer.exe"))
-    add("2345浏览器", joinPath(local, "2345Explorer", "2345Explorer.exe"))
-    add("猎豹浏览器", joinPath(local, "liebao", "liebao.exe"))
-    add("Maxthon", joinPath(roaming, "Maxthon3", "Bin", "Maxthon.exe"))
-    add("UC浏览器", joinPath(local, "UCBrowser", "Application", "UCBrowser.exe"))
-    add("夸克浏览器", joinPath(local, "Quark", "Quark.exe"))
-    add("Yandex", joinPath(local, "Yandex", "YandexBrowser", "Application", "browser.exe"))
-    add("Whale", joinPath(local, "Naver", "Naver Whale", "Application", "whale.exe"))
-    add("Arc", joinPath(local, "Arc", "Arc.exe"))
-    add("Edge", joinPath(pf86, "Microsoft", "Edge", "Application", "msedge.exe"))
-    add("Edge", joinPath(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
-    add("Edge", joinPath(local, "Microsoft", "Edge", "Application", "msedge.exe"))
-    return dedupe(list)
-  }
-
-  if (platform === "darwin") {
-    return [
-      ["Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
-      ["Chrome Canary", "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"],
-      ["Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"],
-      ["Brave", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"],
-      ["Vivaldi", "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
-      ["Opera", "/Applications/Opera.app/Contents/MacOS/Opera"],
-      ["Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
-      ["Yandex", "/Applications/Yandex.app/Contents/MacOS/Yandex"],
-      ["Whale", "/Applications/Whale.app/Contents/MacOS/Whale"],
-      ["Arc", "/Applications/Arc.app/Contents/MacOS/Arc"],
-    ].map(([name, path]) => ({ name, path }))
-  }
-
-  return [
-    ["Chrome", "/usr/bin/google-chrome"],
-    ["Chrome", "/usr/bin/google-chrome-stable"],
-    ["Chrome", "/usr/bin/google-chrome-beta"],
-    ["Chrome", "/opt/google/chrome/chrome"],
-    ["Chromium", "/usr/bin/chromium"],
-    ["Chromium", "/usr/bin/chromium-browser"],
-    ["Chromium", "/snap/bin/chromium"],
-    ["Brave", "/usr/bin/brave-browser"],
-    ["Brave", "/usr/bin/brave"],
-    ["Vivaldi", "/usr/bin/vivaldi"],
-    ["Vivaldi", "/usr/bin/vivaldi-stable"],
-    ["Opera", "/usr/bin/opera"],
-    ["Edge", "/usr/bin/microsoft-edge"],
-    ["Edge", "/usr/bin/microsoft-edge-stable"],
-    ["Yandex", "/usr/bin/yandex-browser"],
-  ].map(([name, path]) => ({ name, path }))
-}
-
-function dedupe(list) {
-  const seen = new Set()
-  return list.filter((x) => {
-    const key = x.path.toLowerCase()
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-export function findBrowser({ platform = process.platform, env = process.env, exists = existsSync, lookup = registryAppPath } = {}) {
-  const known = browserCandidates({ platform, env, lookup: () => "" }).find((b) => exists(b.path))
-  if (known || platform !== "win32") return known ?? null
-
-  return browserCandidates({ platform, env, lookup, deadline: Date.now() + 3000 }).find((b) => exists(b.path)) ?? null
-}
-
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = createServer()
-    srv.unref()
-    srv.on("error", reject)
-    srv.listen(0, "127.0.0.1", () => {
-      const port = srv.address().port
-      srv.close(() => resolve(port))
-    })
-  })
-}
-
-async function getJson(url, timeoutMs = 5000) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+export function findBrowser({ platform = process.platform, env = process.env, homeDirectory, overridePath = "" } = {}) {
+  const path = findChromiumBrowser({ platform, env, homeDirectory, overridePath })
+  if (!path) return null
+  const name = BROWSER_NAMES.get(basename(path).toLowerCase()) || "Chromium"
+  return { name, path }
 }
 
 function killTree(child) {
   try {
     child.kill()
   } catch {}
-  if (process.platform === "win32" && child.pid) {
-    try {
-      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 })
-    } catch {}
-  }
 }
 
 class CdpSession {
@@ -207,7 +42,6 @@ class CdpSession {
         const p = this.pending.get(msg.id)
         if (!p) return
         this.pending.delete(msg.id)
-        clearTimeout(p.timer)
         if (msg.error) p.reject(new Error(msg.error.message || "CDP error"))
         else p.resolve(msg.result)
         return
@@ -388,7 +222,27 @@ export function ensureStateInUrl(rawUrl, state, origin = "") {
   }
 }
 
-export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal, spawnImpl = spawn }) {
+async function readJson(url, timeoutMs) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
+async function listPageTargets(port) {
+  const targets = await readJson(`http://127.0.0.1:${port}/json/list`, 1500)
+  return Array.isArray(targets) ? targets.filter((target) => target.type === "page") : []
+}
+
+export async function chromiumDeepLinkLogin({
+  browser,
+  url,
+  timeoutMs = 5 * 60_000,
+  pollIntervalMs = 1000,
+  signal,
+  launchImpl = launchChromiumLoginWindow,
+  listPages = listPageTargets,
+  openSession = (socketUrl) => CdpSession.open(socketUrl).catch(() => null),
+} = {}) {
   if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
   signal?.throwIfAborted?.()
 
@@ -396,80 +250,52 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
   const state = new URL(url).searchParams.get("state") || ""
   const healUrl = ensureStateInUrl(url, state, loginOrigin)
 
-  const port = await freePort()
-  const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
-  let child
-  try {
-    child = spawnImpl(
-      browser.path,
-      [
-        `--remote-debugging-port=${port}`,
-        `--user-data-dir=${profile}`,
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        "--disable-background-networking",
-        "--disable-features=Translate,MediaRouter",
-        "--disable-blink-features=AutomationControlled",
-        url,
-      ],
-      { stdio: "ignore", windowsHide: false },
-    )
-  } catch (error) {
-    rmSync(profile, { recursive: true, force: true })
-    throw error
-  }
-
-  let spawnError = null
-  let exited = false
-  child.once("error", (error) => {
-    spawnError = error
-  })
-  child.once("exit", () => {
-    exited = true
-  })
+  const launch = await launchImpl({ url, executable: browser.path, profilePrefix: "magpie-floatboat-", signal })
 
   const sessions = new Map()
   const captured = []
   const seenUrl = new Set()
-  const onAbort = () => {
-    for (const s of sessions.values()) s.close()
-    killTree(child)
-  }
-  if (signal?.aborted) {
-    killTree(child)
-    rmSync(profile, { recursive: true, force: true })
-    throw signal.reason ?? new Error("登录已取消")
-  }
-  signal?.addEventListener?.("abort", onAbort, { once: true })
+  const healedAt = new Map()
+  let healExhausted = false
+  let portMisses = 0
+  let pageMisses = 0
 
-  const push = (u) => {
-    if (!u || typeof u !== "string") return
-    if (seenUrl.has(u)) return
-    seenUrl.add(u)
-    captured.push(u)
+  const push = (candidate) => {
+    if (!candidate || typeof candidate !== "string") return
+    if (seenUrl.has(candidate)) return
+    seenUrl.add(candidate)
+    captured.push(candidate)
   }
 
-  const attachAll = async () => {
-    const pages = await getJson(`http://127.0.0.1:${port}/json/list`, 1500).catch(() => [])
-    for (const t of pages) {
-      if (t.type !== "page" || !t.webSocketDebuggerUrl) continue
-      if (sessions.has(t.id)) continue
-      const s = await CdpSession.open(t.webSocketDebuggerUrl).catch(() => null)
-      if (!s) continue
-      sessions.set(t.id, s)
-      s.send("Page.enable").catch(() => {})
-      s.send("Network.enable").catch(() => {})
-      s.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }).catch(() => {})
-      s.send("Runtime.evaluate", { expression: HOOK_SOURCE, returnByValue: true }).catch(() => {})
-      s.on("Network.requestWillBeSent", (p) => push(p?.request?.url))
-      s.on("Page.frameRequestedNavigation", (p) => push(p?.url))
-      s.on("Page.frameNavigated", (p) => push(p?.frame?.url))
+  const closeSessions = () => {
+    for (const session of sessions.values()) session.close()
+    sessions.clear()
+  }
+
+  const attachAll = async (pages) => {
+    const live = new Set(pages.map((target) => target.id))
+    for (const [id, session] of sessions) {
+      if (live.has(id)) continue
+      session.close()
+      sessions.delete(id)
+    }
+    for (const target of pages) {
+      if (!target.webSocketDebuggerUrl || sessions.has(target.id)) continue
+      const session = await openSession(target.webSocketDebuggerUrl)
+      if (!session) continue
+      sessions.set(target.id, session)
+      session.send("Page.enable").catch(() => {})
+      session.send("Network.enable").catch(() => {})
+      session.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }).catch(() => {})
+      session.send("Runtime.evaluate", { expression: HOOK_SOURCE, returnByValue: true }).catch(() => {})
+      session.on("Network.requestWillBeSent", (payload) => push(payload?.request?.url))
+      session.on("Page.frameRequestedNavigation", (payload) => push(payload?.url))
+      session.on("Page.frameNavigated", (payload) => push(payload?.frame?.url))
     }
   }
 
-  const readCaptured = async (s) => {
-    const r = await s
+  const readCaptured = async (session) => {
+    const result = await session
       .send("Runtime.evaluate", {
         expression: `(() => {
           const h = String(location.href || '')
@@ -479,11 +305,11 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
         returnByValue: true,
       })
       .catch(() => null)
-    const raw = r?.result?.value
+    const raw = result?.result?.value
     if (typeof raw !== "string") return null
     try {
       const { c, h, t } = JSON.parse(raw)
-      if (Array.isArray(c)) for (const u of c) push(u)
+      if (Array.isArray(c)) for (const candidate of c) push(candidate)
       if (h) push(String(h))
       return { href: String(h || ""), text: String(t || "") }
     } catch {
@@ -491,9 +317,7 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
     }
   }
 
-  const healedAt = new Map()
-  let healExhausted = false
-  const healIfStateLost = async (sid, session, page) => {
+  const healIfStateLost = async (sessionId, session, page) => {
     if (!page || !state) return
     let samePage = false
     try {
@@ -504,74 +328,82 @@ export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_0
     const missing = !/[?&]state=/.test(page.href)
     const shown = /Missing state/i.test(page.text)
     if (!missing && !shown) return
-    const prev = healedAt.get(sid) ?? { at: 0, count: 0 }
-    if (prev.count >= 3) {
+    const previous = healedAt.get(sessionId) ?? { at: 0, count: 0 }
+    if (previous.count >= 3) {
       healExhausted = true
       return
     }
-    if (Date.now() - prev.at < 2000) return
-    healedAt.set(sid, { at: Date.now(), count: prev.count + 1 })
+    if (Date.now() - previous.at < 2000) return
+    healedAt.set(sessionId, { at: Date.now(), count: previous.count + 1 })
     await session.send("Page.navigate", { url: healUrl }).catch(() => {})
   }
 
-  const deadline = Date.now() + timeoutMs
-  const startedAt = Date.now()
-  try {
-    while (Date.now() < deadline) {
-      if (signal?.aborted) throw new Error("登录已取消")
-      if (spawnError) throw new Error(`浏览器启动失败：${spawnError.message}`)
-      if (exited) {
-        throw new Error("登录窗口已在运行，请关闭后重试。也可以改用「从本机导入」。")
-      }
-      await attachAll()
-
-      if (!sessions.size && Date.now() - startedAt > 12_000) {
-        const version = await getJson(`http://127.0.0.1:${port}/json/version`, 1500).catch(() => null)
-        if (!version) {
-          throw new Error("浏览器没有开启调试端口（可能被安全策略禁用）。请改用「从本机导入」。")
-        }
-      }
-
-      await Promise.all(
-        [...sessions].map(async ([sid, s]) => {
-          const page = await readCaptured(s)
-          await healIfStateLost(sid, s, page)
-        }),
-      )
-      if (healExhausted) {
-        throw new Error("登录页反复丢失 state，请改用「从本机导入」或重试一次浏览器登录。")
-      }
-
-      for (const u of captured) {
-        const parsed = parseCallback(u)
-        if (parsed?.code) {
-          if (state && parsed.state && parsed.state !== state) continue
-          return { ...parsed, browser: browser.name }
-        }
-      }
-
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(done, 1000)
-        const onWaitAbort = () => done(signal?.reason ?? new Error("登录已取消"))
-        function done(error) {
-          clearTimeout(timer)
-          signal?.removeEventListener?.("abort", onWaitAbort)
-          if (error) reject(error)
-          else resolve()
-        }
-        signal?.addEventListener?.("abort", onWaitAbort, { once: true })
-      })
+  const scanCaptured = () => {
+    for (const candidate of captured) {
+      const parsed = parseCallback(candidate)
+      if (!parsed?.code) continue
+      if (state && parsed.state && parsed.state !== state) continue
+      return { ...parsed, browser: browser.name }
     }
-    throw new Error(
-      `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。` +
-        "可以改用「从本机导入」，或重试一次浏览器登录。",
+    return null
+  }
+
+  const onAbort = () => {
+    closeSessions()
+    launch.stop?.().catch(() => {})
+  }
+  signal?.addEventListener?.("abort", onAbort, { once: true })
+
+  let hit = null
+  let failure = ""
+  try {
+    const outcome = await waitForCondition(
+      async () => {
+        if (signal?.aborted) return { done: true, reason: "登录已取消" }
+        let pages = null
+        try {
+          pages = await listPages(launch.port)
+        } catch {
+          pages = null
+        }
+        if (pages === null) {
+          portMisses += 1
+          pageMisses = 0
+        } else {
+          portMisses = 0
+          pageMisses = pages.length === 0 ? pageMisses + 1 : 0
+        }
+        if (portMisses >= 3 || pageMisses >= 3) {
+          return { done: true, reason: "登录窗口已关闭，请重新登录" }
+        }
+        if (pages && pages.length > 0) {
+          await attachAll(pages)
+          await Promise.all(
+            [...sessions].map(async ([sessionId, session]) => {
+              const page = await readCaptured(session)
+              await healIfStateLost(sessionId, session, page)
+            }),
+          )
+        }
+        if (healExhausted) {
+          return { done: true, reason: "登录页反复丢失 state，请改用「从本机导入」或重试一次浏览器登录。" }
+        }
+        hit = scanCaptured()
+        if (hit) return { done: true, reason: "", hit }
+        return { done: false, reason: "等待登录回调" }
+      },
+      { timeoutMs, intervalMs: pollIntervalMs, signal },
     )
+    if (hit) return hit
+    failure = String(outcome?.reason || "").trim()
   } finally {
     signal?.removeEventListener?.("abort", onAbort)
-    for (const s of sessions.values()) s.close()
-    killTree(child)
-    try {
-      rmSync(profile, { recursive: true, force: true })
-    } catch {}
+    closeSessions()
+    await launch.stop?.().catch(() => {})
   }
+
+  if (failure && failure !== "等待登录回调") throw new Error(failure)
+  throw new Error(
+    `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。可以改用「从本机导入」，或重试一次浏览器登录。`,
+  )
 }

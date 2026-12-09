@@ -25,17 +25,17 @@ test("config 钩子：用户已有自己的 provider 条目时也要补齐，不
   assert.equal(got.name, "我自己起的名字", "用户的 name 优先")
   assert.equal(got.npm, "@ai-sdk/openai-compatible")
   assert.equal(got.api, "https://newapi.aoe.chat/v1")
-  assert.equal(Object.keys(got.models).length, 13, "模型表必须被补齐")
+  assert.equal(Object.keys(got.models).length, 21, "模型表必须被补齐")
   assert.equal(got.searches, false)
 
   const cfg2 = {
     provider: {
-      floatboat: { models: { lite: { name: "我的 Lite", disabled: true } } },
+      floatboat: { models: { auto: { name: "我的 Auto", disabled: true } } },
     },
   }
   await plugin.config(cfg2)
-  assert.equal(cfg2.provider.floatboat.models.lite.name, "我的 Lite")
-  assert.equal(cfg2.provider.floatboat.models.lite.disabled, true)
+  assert.equal(cfg2.provider.floatboat.models.auto.name, "我的 Auto")
+  assert.equal(cfg2.provider.floatboat.models.auto.disabled, true)
   assert.ok(cfg2.provider.floatboat.models["gpt-6.2-sol"], "其它模型不能被用户那一条冲掉")
 
   const cfg3 = {}
@@ -72,13 +72,72 @@ test("usage：未登录时给 error + signIn，不抛栈", async () => {
   assert.match(keyOnly.error, /只有 sk-/)
 })
 
-test("provider.models 拿到的是 Model 形状，且条数与静态表一致", async () => {
+test("provider.models 拿到的是 Model 形状，且条数与内置目录一致", async () => {
   const plugin = await FloatboatPlugin({}, {})
-  const table = await plugin.provider.models({ id: "floatboat" }, { auth: {} })
-  assert.equal(Object.keys(table).length, 13)
+  const table = await plugin.provider.models({ id: "floatboat" }, {})
+  assert.equal(Object.keys(table).length, 21)
   for (const [modelId, model] of Object.entries(table)) {
     assert.equal(model.id, modelId)
     assert.equal(typeof model.capabilities.input.image, "boolean")
     assert.ok(model.api?.npm)
+  }
+})
+
+test("disabled 模型直接拒绝，不打上游", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const loader = await plugin.auth.loader(async () => ({ access: "tok", uid: "u", metadata: { newapiKey: "sk-x" } }), {})
+  let calls = 0
+  const original = globalThis.fetch
+  globalThis.fetch = async () => {
+    calls += 1
+    return new Response("{}")
+  }
+  try {
+    const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "claude-sonnet-5.5", messages: [{ role: "user", content: "hi" }] }),
+    })
+    assert.equal(res.status, 403)
+    const body = await res.json()
+    assert.equal(body.error.code, "model_requires_subscription")
+    assert.equal(calls, 0, "被拒绝的模型不应发上游请求")
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test("provider.models 读到上游列表就用上游，失败时带 fellBack 原因", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok", uid: "u-catalog", metadata: { newapiKey: "sk-cat" } }
+  const original = globalThis.fetch
+  let seenAuth = ""
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /\/models$/)
+    seenAuth = init.headers.authorization
+    return new Response(JSON.stringify({ object: "list", data: [{ id: "deepseek-flash" }, { id: "future-model" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  try {
+    const table = await plugin.provider.models({ id: "floatboat" }, { auth })
+    assert.equal(seenAuth, "Bearer sk-cat")
+    assert.ok(table["deepseek-flash"])
+    assert.ok(table["future-model"])
+    assert.equal(table[Symbol.for("magpie.fellBack")], undefined)
+  } finally {
+    globalThis.fetch = original
+    const { resetCatalogCache } = await import("../src/models.mjs")
+    resetCatalogCache()
+  }
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: { message: "This feature is not supported." } }), { status: 404 })
+  try {
+    await assert.rejects(plugin.provider.models({ id: "floatboat" }, { auth }), /HTTP 404/)
+  } finally {
+    globalThis.fetch = original
+    const { resetCatalogCache } = await import("../src/models.mjs")
+    resetCatalogCache()
   }
 })

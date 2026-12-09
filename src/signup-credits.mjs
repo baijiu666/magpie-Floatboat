@@ -1,8 +1,8 @@
-import { WEB_BASE } from "./config.mjs"
+import { PATHS } from "./config.mjs"
+import { WEB_BASE } from "./manifest.mjs"
 import { apiFetch, errorText, numberOrNull } from "./http.mjs"
 import { unwrap } from "./desktop-api.mjs"
 
-const CLAIM_PATH = "/api/v1/users/me/newapi/signup-credits/claim"
 const HOUR = 3600_000
 const ALREADY = /already|claimed|已领取|重复/i
 
@@ -10,7 +10,7 @@ const nextCheck = new Map()
 const inflight = new Map()
 
 async function request(accessToken, method = "GET", signal) {
-  return apiFetch(`${WEB_BASE}${CLAIM_PATH}`, {
+  return apiFetch(`${WEB_BASE}${PATHS.signupClaim}`, {
     method,
     token: accessToken,
     signal,

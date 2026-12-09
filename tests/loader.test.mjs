@@ -14,7 +14,7 @@ test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
       const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream" },
-        body: JSON.stringify({ model: "deepseek-flash", messages: [{ role: "user", content: "hi" }], stream: true }),
+        body: JSON.stringify({ model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "hi" }], stream: true }),
       })
       assert.equal(res.status, 200)
       assert.match(await res.text(), /data: \[DONE\]/)
@@ -23,7 +23,7 @@ test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
       assert.equal(calls[0].url, "https://newapi.aoe.chat/v1/chat/completions")
       assert.equal(calls[0].init.headers.get("authorization"), "Bearer sk-abc")
       const sent = JSON.parse(calls[0].init.body)
-      assert.equal(sent.model, "deepseek-v4.1-flash")
+      assert.equal(sent.model, "deepseek-flash")
       assert.equal(sent.stream, true)
       assert.match(sent.prompt_cache_key, /^fbc-[0-9a-f]{24}$/)
     },
@@ -83,7 +83,7 @@ test("model 不需要改写时 body 原样透传，不重新序列化", async ()
   const plugin = await FloatboatPlugin({}, {})
   const auth = { access: "tok", uid: "u3", metadata: { newapiKey: "sk-x" } }
   const loader = await plugin.auth.loader(async () => auth, {})
-  const rawBody = '{ "model": "lite" }'
+  const rawBody = '{ "model": "auto" }'
   await withStubFetch(
     () => sseResponse(),
     async (calls) => {
@@ -261,8 +261,7 @@ test("usage 成功路径返回真实余额，不触发签到或换 key", async (
     async (calls) => {
       const result = await plugin.auth.usage(async () => ({ access: "tok", uid: "u1" }), "floatboat", {})
       assert.equal(result.windows.length, 1)
-      assert.equal(result.windows[0].limit, 500)
-      assert.equal(result.windows[0].amount, 179)
+      assert.deepEqual(result.windows[0], { name: "积分", display: "321" })
       assert.equal(result.error, undefined)
       assert.equal(calls.length, 1)
     },

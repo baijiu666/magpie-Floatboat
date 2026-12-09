@@ -1,16 +1,57 @@
 import { createHash } from "node:crypto"
-import { PROVIDER, PROVIDER_NAME, ICON, SDK, GATEWAY_BASE, PROMPT_CACHE } from "./src/config.mjs"
-import { staticModelTable, resolveModelId } from "./src/models.mjs"
+import { PATHS, PROMPT_CACHE } from "./src/config.mjs"
+import {
+  GATEWAY_BASE,
+  MANIFEST,
+  PROVIDER_ICON,
+  PROVIDER_ID,
+  PROVIDER_NAME,
+  PROVIDER_IDS,
+  SDK,
+} from "./src/manifest.mjs"
+import {
+  cachedModelTable,
+  disabledModelIds,
+  loadModelTable,
+  resolveModelId,
+  shippedModelTable,
+} from "./src/models.mjs"
 import { promptCacheKey } from "./src/cache-key.mjs"
 import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
-import { fetchUser, refreshTokens } from "./src/desktop-api.mjs"
+import { fetchUser, fetchUserCached, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
 import { importAllFromClient, importFromClient } from "./src/client-import.mjs"
 import { parseCredentialBlob, mapLimit } from "./src/bulk-import.mjs"
-import { accountLabelOf, buildSignInUrl, completeLogin, expiresAt, jwtExpiresIn, loginWithCode, newState, tokenOf, uidOf } from "./src/auth.mjs"
+import {
+  accountLabelOf,
+  buildSignInUrl,
+  completeLogin,
+  expiresAt,
+  jwtExpiresIn,
+  loginWithCode,
+  newState,
+  tokenOf,
+  uidOf,
+} from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser } from "./src/browser-login.mjs"
+import { emailOfAuth, fbk1Authorization } from "./src/fbk1.mjs"
 import { errorResponse, errorText, redact } from "./src/http.mjs"
+import { exportAccountsAction, withExportAction } from "./src/export-accounts.mjs"
+
+const UNSUPPORTED_MODEL = disabledModelIds()
+
+async function authorizationForCatalog(auth) {
+  const token = tokenOf(auth)
+  if (!token && !auth?.metadata?.newapiKey) return ""
+  const key = auth?.metadata?.newapiKey || (await ensureNewApiKey(auth, {}))
+  const { authorization } = await fbk1Authorization({
+    endpoint: GATEWAY_BASE,
+    rawApiKey: key,
+    email: emailOfAuth(auth),
+  })
+  return authorization
+}
 
 async function loginFromImported(cred, { signal } = {}) {
   if (!cred.access && !cred.refresh && cred.apiKey) {
@@ -40,31 +81,31 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
   const signInTimeoutMs = Number.isFinite(options?.signInTimeoutMs)
     ? Math.max(30_000, Number(options.signInTimeoutMs))
     : 5 * 60_000
-  const maxConcurrency = Number.isFinite(options?.maxConcurrency)
-    ? Math.max(1, Math.min(1000, Math.trunc(Number(options.maxConcurrency))))
+  const importConcurrency = Number.isFinite(options?.maxConcurrency)
+    ? Math.max(1, Math.min(4, Math.trunc(Number(options.maxConcurrency))))
     : 4
   const importDirs = options?.importDirs ?? []
   const failedResult = (e) => ({ type: "failed", error: errorText(e) })
-  const importConcurrency = Math.max(1, Math.min(4, maxConcurrency))
 
   return {
     config: async (cfg) => {
       cfg.provider ??= {}
-      const own = cfg.provider[PROVIDER] ?? {}
-      cfg.provider[PROVIDER] = {
+      const meta = MANIFEST.magpie.providers[PROVIDER_ID]
+      const own = cfg.provider[PROVIDER_ID] ?? {}
+      cfg.provider[PROVIDER_ID] = {
         ...own,
         name: own.name ?? PROVIDER_NAME,
         npm: own.npm ?? SDK,
         api: own.api ?? GATEWAY_BASE,
-        models: { ...staticModelTable(), ...(own.models ?? {}) },
+        models: { ...cachedModelTable(), ...(own.models ?? {}) },
         searches: own.searches ?? false,
+        website: own.website ?? meta.website,
       }
     },
 
     auth: {
-      provider: PROVIDER,
-      icon: ICON,
-      maxConcurrency,
+      provider: PROVIDER_ID,
+      icon: PROVIDER_ICON,
       refreshLead: 5 * 60_000,
 
       methods: [
@@ -106,10 +147,6 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               instructions:
                 `已用 ${browser.name} 打开 Floatboat 登录页：` +
                 "用你的 Floatboat 账号登录（手机号/邮箱/第三方都行），成功后会自动回到这里，不需要复制任何内容。",
-              close: () => {
-                cleanupAuthorize()
-                controller.abort()
-              },
               async callback(_value, { signal: callbackSignal } = {}) {
                 const onAbort = () => controller.abort()
                 callbackSignal?.addEventListener?.("abort", onAbort, { once: true })
@@ -256,12 +293,11 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             let path = url
             try {
               path = new URL(url).pathname
-            } catch {
-            }
+            } catch {}
             const tail = path.replace(/^.*?\/v1(?=\/)/, "")
 
             if (method === "GET" && /\/models\/?$/.test(tail)) {
-              return modelsResponse(staticModelTable())
+              return modelsResponse(cachedModelTable())
             }
 
             if (!(method === "POST" && /\/chat\/completions\/?$/.test(tail))) {
@@ -291,6 +327,14 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
             if (parsed) {
               let changed = false
               const model = resolveModelId(parsed.model)
+              if (UNSUPPORTED_MODEL.has(model)) {
+                return errorResponse(
+                  403,
+                  `模型 ${model} 需要 Pro 订阅，当前账号不可用。换一个模型，或升级订阅后重试。`,
+                  "permission_error",
+                  "model_requires_subscription",
+                )
+              }
               if (parsed.model !== model) {
                 parsed.model = model
                 changed = true
@@ -321,7 +365,7 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
             try {
               const response = await forwardChat({
-                path: "/chat/completions",
+                path: PATHS.chat,
                 method: "POST",
                 body,
                 headers,
@@ -332,13 +376,10 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
               if (response.status === 402) {
                 const upstream = redact(await response.text().catch(() => "")).trim()
-                const chars = typeof body === "string" ? body.length : 0
-                const approxTokens = Math.ceil(chars / 1.15)
                 return errorResponse(
                   402,
-                  `Floatboat 账号余额不足（402 credits_exhausted）。这次请求 ${chars} 字符 ≈ ${approxTokens} token；` +
-                    "上游按 prompt + max_tokens 预扣积分，当前账号不够。可以先 /compact 压缩会话、" +
-                    "换一个余额更多的账号，或重新登录/等下次续期自动领取。" +
+                  "Floatboat 账号余额不足（402）。可以先 /compact 压缩会话、换一个余额更多的账号，" +
+                    "或等下次充值后再试。" +
                     (upstream ? ` 上游原文：${upstream.slice(0, 200)}` : ""),
                   "insufficient_quota_error",
                   "insufficient_quota",
@@ -364,29 +405,44 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
         try {
           auth = await getAuth()
         } catch {
-          return usageError("Floatboat 登录状态不可用，请重新登录一次", { signIn: "expired" })
+          return withExportAction(usageError("Floatboat 登录状态不可用，请重新登录一次", { signIn: "expired" }))
         }
         const token = tokenOf(auth)
-        if (!token && auth?.metadata?.newapiKey) return usageError("该账号只有 sk- key，无法查询积分")
-        if (!token) return usageError("Floatboat 未登录")
+        if (!token && auth?.metadata?.newapiKey) return withExportAction(usageError("该账号只有 sk- key，无法查询积分"))
+        if (!token) return withExportAction(usageError("Floatboat 未登录"))
 
         try {
-          const user = await fetchUser(token, { signal: opts?.signal })
-          return buildUsage(user, { accountId: auth?.accountId })
+          const user = await fetchUserCached(token, { signal: opts?.signal })
+          return withExportAction(buildUsage(user, { accountId: auth?.accountId }))
         } catch (e) {
           if (e?.status === 401) {
-            return usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" })
+            return withExportAction(usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" }))
           }
-          return usageError(errorText(e))
+          return withExportAction(usageError(errorText(e)))
         }
+      },
+
+      async action(_getAuth, _provider, { id } = {}) {
+        return exportAccountsAction({ id, providers: PROVIDER_IDS, home: options.homeDirectory })
       },
     },
 
     provider: {
-      id: PROVIDER,
+      id: PROVIDER_ID,
 
-      async models(_given, _ctx = {}) {
-        return staticModelTable()
+      async models(_given, { auth } = {}) {
+        let authorization = ""
+        if (auth) {
+          try {
+            authorization = await authorizationForCatalog(auth)
+          } catch (e) {
+            throw new Error(`读取上游模型目录失败：${errorText(e)}`)
+          }
+        }
+        if (!authorization) return shippedModelTable()
+        const result = await loadModelTable({ authorization })
+        if (result.fellBack) throw new Error(`${result.reason}；已改用内置目录`)
+        return result.table
       },
     },
   }

@@ -122,3 +122,10 @@ Chromium Local State.os_crypt.encrypted_key
   （1,048,563 token 通过、1,048,576 被成员 `CodeArts` 400 拒），不是本插件探测。
 - 402 是 newapi 按 `prompt + max_tokens` 的上限成本预授权、余额不够时的拒绝；插件不再自己换号重试，
   交给宿主轮换，并返回可执行提示（压缩会话 / 换长上下文模型 / 领积分）。
+
+## 九、2026-12-09 复查（桌面端 0.7.2）
+
+- 最新桌面端是 **0.7.2**（`release.aoe.chat/Floatboat-Setup-0.7.2-x64.exe`），插件 UA 与 `appVersion` 已同步 0.7.2。
+- `/v1/models` 仍是 404 `feature_not_supported`；`/api/models` 需要 New API 会话 access token，`sk-` key 报「access token 无效」；`/api/pricing` 被 nginx 挡成 404；`/api/config/get-configs` 没有模型目录。
+- 因此目录以桌面端常量表为准：21 条（20 个上游 id + `auto`），见 `docs/reverse/floatboat/capabilities.md`。旧表 13 条里有 3 个错 id。
+- 账号库两个 floatboat 账号都被网关标记 `newapiBanned: true`，`/v1/chat/completions` 一律 403 `access_denied`，本轮无法实测模型能力与输出上限。

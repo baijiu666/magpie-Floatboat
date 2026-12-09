@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { SIGN_IN_PATH, WEB_BASE } from "./config.mjs"
+import { PATHS } from "./config.mjs"
+import { WEB_BASE } from "./manifest.mjs"
 import { exchangeCode, fetchNewApiKey, fetchUser, persistentDeviceId, refreshTokens } from "./desktop-api.mjs"
 import { claimSignupCredits } from "./signup-credits.mjs"
 
 export function buildSignInUrl(state) {
-  const url = new URL(`${WEB_BASE}${SIGN_IN_PATH}`)
+  const url = new URL(`${WEB_BASE}${PATHS.signIn}`)
   url.searchParams.set("state", state)
   return url.toString()
 }

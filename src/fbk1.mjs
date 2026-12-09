@@ -8,13 +8,8 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto"
-import {
-  CLIENT_VERSION,
-  GATEWAY_BASE,
-  KEY_ENCRYPTION_PATH,
-  KEY_ENCRYPTION_SECRET,
-  KEY_ENCRYPTION_TIMEOUT_MS,
-} from "./config.mjs"
+import { KEY_ENCRYPTION_SECRET, KEY_ENCRYPTION_TIMEOUT_MS, PATHS } from "./config.mjs"
+import { CLIENT_VERSION, GATEWAY_BASE } from "./manifest.mjs"
 import { timeoutSignal } from "./http.mjs"
 
 const TOKEN_TTL_SECONDS = 60
@@ -122,7 +117,7 @@ export async function getPublicKey({ endpoint, email, appVersion = CLIENT_VERSIO
     }
 
     const doFetch = fetchImpl ?? fetch
-    const res = await doFetch(`${originOf(endpoint)}${KEY_ENCRYPTION_PATH}`, {
+    const res = await doFetch(`${originOf(endpoint)}${PATHS.keyEncryption}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),

@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## 0.1.14 — 2026-12-09
+
+- **模型目录翻修**：按桌面端 0.7.2 常数表重建，21 条（20 个上游 id + `auto`）。旧表 13 条里有 3 个错 id（`lite`、`deepseek-v4.1-flash`、`claude-sonnet-5.5`），并漏掉 8 个模型（claude-fable-5、claude-opus-5-5、claude-opus-4-6、gemini-3.1-pro-preview、kimi-k3、doubao-seed-evolving、grok-4.6、grok-4.7）。
+- **名称与倍率**：显示名取 `DEFAULT_MODEL_ALIASES`，倍率取 `DEFAULT_MODEL_MULTIPLIERS`，上下文取 `DEFAULT_MODEL_CONTEXT_WINDOWS`（全部 1,000,000）。新增别名表把旧 id 收敛到上游 id。
+- **运行时拉目录**：`provider.models` 先打 `GET /v1/models`；成功按上游 id 建表并缓存 10 分钟；失败抛错，宿主日志出现 `provider.models: 上游模型目录不可用：HTTP 404`，模型由 `config` 的内置目录提供。不设 `magpie.fellBack`：实测该标记让宿主保留旧列表，13 条目录不会升到 21 条。
+- **Pro 专属**：`gemini-4-hydrogen`、`gemini-4-argon`、`gpt-6-astra`、`claude-sonnet-5-5` 标 `disabled`；请求这些 id 直接 403 `model_requires_subscription`，不打上游。
+- **额度**：上游只给 `remainingCredits`，没有总量。删掉 `Math.max(500, credits)` 伪造总量，改成文字窗口 `{name:"积分", display}`；`plan` 取清单 `subscription.plans`，`until` 取 `billing.expiresAt`。
+- **性能**：目录缓存；`usage` 的 `user/me` 缓存 60 秒并按账号合并并发；`withExportAction` 只留 `src/export-accounts.mjs` 一份。
+- **超时**：去掉聊天链路的本地 600 秒上限，只跟随宿主 signal。
+- **浏览器**：登录改用 `browser-runtime` 的 `launchChromiumLoginWindow`，删除第二套浏览器发现、profile 与进程回收；端口连续 3 次不可达或 page 目标连续 3 次为 0 时立即结束等待。
+- **清单**：新增 `src/manifest.mjs`；provider 元数据（api / icon / clientVersion / UA / 套餐）进 `package.json`；图标换成安装包里的官方 256×256 PNG；删除无依据的 `maxConcurrency`，宿主用默认并发。
+- **测试**：119 → 129。新增目录对账、disabled 拒绝、目录回退与缓存命中、额度文字窗口、浏览器关窗判定。
+
+验证：
+- `node scripts/check.mjs`：20 项通过。
+- `node --test tests/*.test.mjs`：129 项通过。
+- `node scripts/smoke.mjs` → `{"ok":true,"models":21,"providerName":"Floatboat","plan":"smoke"}`。
+- `magpie provider test floatboat` → `✗ chat 403 · Access denied.`（两个账号 `newapiBanned=true`，不是插件错误）。
+- `magpie quota | grep floatboat`：文字窗口 `积分 448`。
+- 逆向产物：`docs/reverse/floatboat/`.
+
+
+## 0.1.13 — 2026-12-09
+
+- 新增「导出账号」卡片动作：把本渠道在 `plugin-auth.json` 里的账号导出成 OpenCode auth.json 兼容文件，落到 `~/Downloads/magpie-floatboat-accounts-<时间戳>.json`，权限 0o600。
+- 验证：`node --test tests/export-accounts.test.mjs`。
+
+
 ## 0.1.12 — 2026-12-01
 
 - 删除重复的「积分余额」窗口。进度条已经显示已用和总量，不再额外挂一条余额。
