@@ -3,6 +3,7 @@ import { PROVIDER_META } from "./manifest.mjs"
 const PLAN_LEVEL_INDEX = { free: 0, lite: 1, plus: 2, pro: 3, max: 4 }
 
 const CREDIT_WINDOW_NAME = "积分"
+const CREDIT_UNIT = "积分"
 
 function plansOf() {
   const plans = PROVIDER_META.subscription?.plans
@@ -23,7 +24,7 @@ export function buildUsage(user, { accountId } = {}) {
   const windows =
     credits === null
       ? [{ name: CREDIT_WINDOW_NAME, aside: true, display: "上游没有返回余额" }]
-      : [{ name: CREDIT_WINDOW_NAME, display: credits.toLocaleString("en-US") }]
+      : [{ name: CREDIT_WINDOW_NAME, balance: credits, unit: CREDIT_UNIT, balanceText: credits.toLocaleString("en-US") }]
 
   const until = typeof user?.expiresAt === "string" && user.expiresAt ? new Date(user.expiresAt) : null
   const untilIso = until && Number.isFinite(until.getTime()) ? until.toISOString() : ""

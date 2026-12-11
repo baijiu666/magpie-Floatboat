@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.1.15 — 2026-12-11
+
+- **余额窗口改用 `balance` + `balanceText`**：`/api/desktop/user/me` 仍只有 `credits.remainingCredits`。`src/usage.mjs` 输出 `{ name: "积分", balance: credits, unit: "积分", balanceText: credits.toLocaleString("en-US") }`。余额恢复排序与停用判断；宿主 0.1.6037+ 原样显示 `balanceText`，不加「剩余」前缀。
+- **测试**：`tests/usage.test.mjs`、`tests/loader.test.mjs` 改为断言 `balance`、`unit`、`balanceText`。验证：`node --test tests/*.test.mjs` 通过，`node scripts/check.mjs` 与 `node scripts/smoke.mjs` 通过；真机 `floatboat ... 积分 448` 不变。
+
 ## 0.1.14 — 2026-12-09
 
 - **模型目录翻修**：按桌面端 0.7.2 常数表重建，21 条（20 个上游 id + `auto`）。旧表 13 条里有 3 个错 id（`lite`、`deepseek-v4.1-flash`、`claude-sonnet-5.5`），并漏掉 8 个模型（claude-fable-5、claude-opus-5-5、claude-opus-4-6、gemini-3.1-pro-preview、kimi-k3、doubao-seed-evolving、grok-4.6、grok-4.7）。

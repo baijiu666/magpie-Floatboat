@@ -55,7 +55,7 @@ src/browser-login.mjs   深链截取（CDP），启动交给 browser-runtime
 src/browser-runtime.mjs 统一浏览器运行时（跨插件同字节）
 src/gateway.mjs         sk- key 管理 + 聊天转发
 src/fbk1.mjs            官方 FBK1 加密鉴权（公钥缓存 / token 生成 / 裸 Bearer 回退）
-src/usage.mjs           积分文字窗口
+src/usage.mjs           积分余额窗口
 src/signup-credits.mjs  新手积分静默领取
 src/client-import.mjs   从本机 Floatboat 客户端导入
 src/bulk-import.mjs     批量账号文件解析

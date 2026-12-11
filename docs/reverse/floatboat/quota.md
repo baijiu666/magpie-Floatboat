@@ -50,10 +50,10 @@
 
 接口只给余额，没有总量，也没有已用。桌面端同样只显示一个数字。
 
-`src/usage.mjs` 用文字窗口：
+`src/usage.mjs` 用余额窗口（宿主 0.1.6037+ 原样显示 `balanceText`）：
 
 ```js
-{ name: "积分", display: credits.toLocaleString("en-US") }
+{ name: "积分", balance: credits, unit: "积分", balanceText: credits.toLocaleString("en-US") }
 ```
 
 不用固定下限。旧实现的 `limit = Math.max(500, credits)` 是伪造总量：500 只是新手两笔奖励（200 + 300）的合计，不是配额上限。余额正好 500 时旧进度条显示 `0 / 500`（0%），等于谎报「一点没用」；余额 448 显示 `52 / 500`（10%），分母同样没有依据。
