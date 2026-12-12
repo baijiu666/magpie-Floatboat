@@ -1,6 +1,6 @@
 {
   "name": "@baijiu666/magpie-floatboat",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "magpie-Floatboat 把 Floatboat 桌面端背后的 New API 模型网关接进 magpie。支持浏览器登录与从本机客户端导入，聊天走官方 FBK1 加密鉴权。模型目录来自桌面端 0.7.2 的官方目录，运行时尝试从上游刷新。",
   "type": "module",
   "main": "./index.mjs",

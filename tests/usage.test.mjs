@@ -14,20 +14,25 @@ test("只有余额时给 balance + balanceText，不伪造总量与已用", () =
   assert.deepEqual(usage.windows[0], { name: "积分", balance: 448, unit: "积分", balanceText: "448" })
 })
 
-test("大数字带千分位，宿主原样输出", () => {
+test("大数字 balanceText 是纯数字，不用 toLocaleString", () => {
   const window = buildUsage({ credits: 12996 }).windows[0]
   assert.equal(window.balance, 12996)
-  assert.equal(window.balanceText, "12,996")
+  assert.equal(window.balanceText, "12996")
 })
 
-test("上游没说余额时不报 0，给一条 aside 文本窗口", () => {
+test("字符串与千分位余额按 8.0 归一", () => {
+  assert.deepEqual(buildUsage({ credits: "1,299.5" }).windows[0], { name: "积分", balance: 1299.5, unit: "积分", balanceText: "1299.5" })
+  assert.deepEqual(buildUsage({ credits: "448" }).windows[0], { name: "积分", balance: 448, unit: "积分", balanceText: "448" })
+})
+
+test("余额为 0 时显示 0，不当成缺失", () => {
+  assert.deepEqual(buildUsage({ credits: 0 }).windows[0], { name: "积分", balance: 0, unit: "积分", balanceText: "0" })
+})
+
+test("上游没说余额时给标准文案，不用 aside 冒充附加窗口", () => {
   const usage = buildUsage({}, {})
   assert.equal(usage.balance, undefined)
-  assert.equal(usage.windows.length, 1)
-  assert.equal(usage.windows[0].aside, true)
-  assert.equal(usage.windows[0].limit, undefined)
-  assert.equal(usage.windows[0].used, undefined)
-  assert.match(usage.windows[0].display, /没有返回余额/)
+  assert.deepEqual(usage.windows, [{ name: "积分", unit: "积分", display: "未提供额度数据" }])
 })
 
 test("套餐名来自清单的 plans，按 membershipLevel 取", () => {

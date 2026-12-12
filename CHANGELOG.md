@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 0.1.16 — 2026-12-12
+
+- 无余额时改标准文案「未提供额度数据」，不再用 `aside: true` + 「上游没有返回余额」冒充附加窗口。
+- 余额接受字符串与千分位：先按 8.0 剥货币符号、千分位与空白再 `Number()`，`"448"` / `"1,299.5"` 不再被判成没有余额；余额为 0 仍显示 `0`。
+- `balanceText` 改纯数字文本，删除 `toLocaleString("en-US")`（`12,996` → `12996`）。
+- 对账表新增 `docs/reverse/floatboat/reconcile.md`；`quota.md`、`parity.md`、README 同步。
+- 验证：`node --test` 131 项全绿，`node scripts/check.mjs` 22 passed · 0 failed。
+
 ## 0.1.15 — 2026-12-11
 
 - **余额窗口改用 `balance` + `balanceText`**：`/api/desktop/user/me` 仍只有 `credits.remainingCredits`。`src/usage.mjs` 输出 `{ name: "积分", balance: credits, unit: "积分", balanceText: credits.toLocaleString("en-US") }`。余额恢复排序与停用判断；宿主 0.1.6037+ 原样显示 `balanceText`，不加「剩余」前缀。

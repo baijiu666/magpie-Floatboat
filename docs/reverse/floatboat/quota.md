@@ -53,8 +53,10 @@
 `src/usage.mjs` 用余额窗口（宿主 0.1.6037+ 原样显示 `balanceText`）：
 
 ```js
-{ name: "积分", balance: credits, unit: "积分", balanceText: credits.toLocaleString("en-US") }
+{ name: "积分", balance: 448, unit: "积分", balanceText: "448" }
 ```
+
+`balanceText` 是纯数字文本，不用 `toLocaleString`；`remainingCredits` 是数字，若是带千分位的字符串先按 8.0 归一。余额为 0 也照样显示 `0`。接口没给余额时给文字窗口 `{ name: "积分", unit: "积分", display: "未提供额度数据" }`，不用 `aside` 冒充附加窗口。逐项对照见 `reconcile.md`。
 
 不用固定下限。旧实现的 `limit = Math.max(500, credits)` 是伪造总量：500 只是新手两笔奖励（200 + 300）的合计，不是配额上限。余额正好 500 时旧进度条显示 `0 / 500`（0%），等于谎报「一点没用」；余额 448 显示 `52 / 500`（10%），分母同样没有依据。
 
